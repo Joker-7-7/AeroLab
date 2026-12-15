@@ -1,0 +1,12 @@
+BasedOnStyle: Microsoft
+Standard: c++20
+IndentWidth: 4
+ColumnLimit: 110
+NamespaceIndentation: None
+PointerAlignment: Left
+ReferenceAlignment: Left
+InsertBraces: true
+AllowShortFunctionsOnASingleLine: InlineOnly
+SortIncludes: Never
+FixNamespaceComments: true
+ReflowComments: false

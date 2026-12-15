@@ -1,0 +1,100 @@
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <stop_token>
+#include <string>
+#include <vector>
+
+namespace flow
+{
+struct Vec3
+{
+    double x = 0, y = 0, z = 0;
+
+    Vec3 operator+(Vec3 b) const { return {x + b.x, y + b.y, z + b.z}; }
+    Vec3 operator-(Vec3 b) const { return {x - b.x, y - b.y, z - b.z}; }
+    Vec3 operator*(double k) const { return {x * k, y * k, z * k}; }
+    double dot(Vec3 b) const { return x * b.x + y * b.y + z * b.z; }
+};
+
+struct Frame
+{
+    Vec3 axial, lateral, up;
+
+    Vec3 toWorld(Vec3 p) const { return axial * p.x + lateral * p.y + up * p.z; }
+    Vec3 toLocal(Vec3 p) const { return {p.dot(axial), p.dot(lateral), p.dot(up)}; }
+};
+
+enum class Shape
+{
+    Sphere,
+    Cube,
+    Box,
+    Stl
+};
+
+struct Settings
+{
+    Shape shape = Shape::Sphere;
+    std::string stlPath;      // UTF-8
+    Vec3 size{0.5, 0.3, 0.2}; // metres; X is diameter, cube edge or longest STL dimension
+    double speed = 12;        // m/s
+    double azimuth = 0;       // degrees from +X towards +Y
+    double elevation = 0;     // degrees towards +Z
+    int resolution = 10;      // cells per longest dimension
+};
+
+inline constexpr double airDensity = 1.225;          // kg/m^3
+inline constexpr double kinematicViscosity = 1.5e-5; // m^2/s
+
+struct Surface
+{
+    std::vector<Vec3> vertices; // world coordinates divided by reference length
+    std::vector<Vec3> normals;
+    std::vector<std::array<int, 3>> triangles;
+    Frame frame;
+};
+
+struct Domain
+{
+    int nx = 0, ny = 0, nz = 0;
+    int resolution = 0;
+    Vec3 origin;       // position of the first node in the flow frame, in reference lengths
+    double length = 0; // reference length in metres
+    double area = 0;   // projected voxel area in m^2
+    std::vector<std::uint8_t> solid;
+    std::shared_ptr<const Surface> surface;
+
+    int index(int x, int y, int z) const { return (z * ny + y) * nx + x; }
+    Vec3 position(Vec3 node) const { return origin + node * (1.0 / resolution); }
+    void validate() const;
+};
+
+struct Sample
+{
+    Vec3 point;
+    double vorticity; // |curl(u)| * L / U
+};
+
+using Lines = std::vector<std::vector<Sample>>;
+
+struct Result
+{
+    double drag = 0; // N, along incoming velocity
+    double coefficient = 0;
+    double reynolds = 0;
+    double fluctuation = 0; // RMS of force about the mean in N
+    int steps = 0;
+    std::vector<Vec3> velocity; // in the flow frame, m/s
+};
+
+// The optional preview is only valid for the duration of the callback.
+using Progress = std::function<void(int percent, const std::vector<Vec3>* preview)>;
+Domain prepare(const Settings& settings);
+// Synchronous. Cancellation returns an empty velocity field.
+Result solve(const Domain& domain, double speed, std::stop_token stop = {}, Progress report = {});
+Lines trace(const Domain& domain, const std::vector<Vec3>& velocity, double speed);
+} // namespace flow

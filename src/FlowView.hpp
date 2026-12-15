@@ -1,0 +1,53 @@
+#pragma once
+
+#include "Scene.hpp"
+#include <QQuickVTKItem.h>
+
+#include <QThreadPool>
+#include <QUrl>
+#include <QVariantMap>
+
+class FlowView : public QQuickVTKItem
+{
+    Q_OBJECT
+    Q_PROPERTY(bool running READ running NOTIFY statusChanged)
+    Q_PROPERTY(int progress READ progress NOTIFY statusChanged)
+    Q_PROPERTY(QString error READ error NOTIFY statusChanged)
+    Q_PROPERTY(QVariantMap result READ result NOTIFY statusChanged)
+
+  public:
+    explicit FlowView(QQuickItem* parent = nullptr);
+    ~FlowView() override;
+
+    bool running() const { return running_; }
+    int progress() const { return progress_; }
+    QString error() const { return error_; }
+    QVariantMap result() const { return result_; }
+
+    Q_INVOKABLE void simulate(int shape, const QUrl& file, double xMm, double yMm, double zMm, double speed,
+                              double azimuth, double elevation, int resolution);
+    Q_INVOKABLE void cancel();
+    Q_INVOKABLE void setDisplay(bool lines, bool vorticity, bool grid);
+    Q_INVOKABLE void camera(int view);
+
+  signals:
+    void statusChanged();
+
+  protected:
+    bool event(QEvent* event) override;
+    vtkUserData initializeVTK(vtkRenderWindow* window) override;
+
+  private:
+    void present(Snapshot snapshot);
+    void calculate(const flow::Settings& settings, std::stop_token stop);
+
+    QThreadPool pool_;
+    std::stop_source cancellation_;
+    Snapshot snapshot_;
+    Display display_;
+    bool running_ = false;
+    int progress_ = 0;
+    int cameraView_ = 0;
+    QString error_;
+    QVariantMap result_;
+};

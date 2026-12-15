@@ -1,0 +1,241 @@
+#include "Flow.hpp"
+
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <limits>
+
+using namespace flow;
+
+TEST(Geometry, ProjectedAreaTracksDirection)
+{
+    Settings s;
+    s.shape = Shape::Box;
+    s.size = {1, 0.6, 0.4};
+    const auto alongX = prepare(s);
+    EXPECT_NEAR(alongX.area, 0.24, 1e-8);
+    EXPECT_EQ(std::count(alongX.solid.begin(), alongX.solid.end(), 1), 240);
+
+    s.azimuth = 90;
+    const auto alongY = prepare(s);
+    EXPECT_NEAR(alongY.area, 0.4, 1e-8);
+    EXPECT_NEAR(alongY.surface->frame.axial.y, 1, 1e-8);
+    s.elevation = -90;
+    const auto down = prepare(s);
+    EXPECT_NEAR(down.area, 0.6, 1e-8);
+    EXPECT_NEAR(down.surface->frame.axial.z, -1, 1e-8);
+}
+
+TEST(Geometry, RejectsInvalidInputAndUnresolvedSolids)
+{
+    Settings s;
+    s.shape = Shape::Box;
+    s.size.y = -1;
+    EXPECT_THROW(prepare(s), std::invalid_argument);
+    s.size = {1, 0.001, 1};
+    EXPECT_THROW(prepare(s), std::runtime_error);
+    s.azimuth = std::numeric_limits<double>::quiet_NaN();
+    EXPECT_THROW(prepare(s), std::invalid_argument);
+    s.shape = Shape::Stl;
+    s.azimuth = 0;
+    EXPECT_THROW(prepare(s), std::invalid_argument);
+}
+
+TEST(Geometry, ClosedAndOpenStl)
+{
+    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+    const auto file = std::filesystem::path("aerolab-tetra-" + std::to_string(stamp) + ".stl");
+    const auto writeTetra = [&](bool closed) {
+        std::ofstream out(file);
+        out << "solid tetra\n";
+        const char* p[] = {"10 10 10", "20 10 10", "10 20 10", "10 10 20"};
+        const int faces[][3] = {{0, 2, 1}, {0, 1, 3}, {0, 3, 2}, {1, 2, 3}, {0, 2, 1}};
+        for (int i = 0; i < 4; ++i)
+        {
+            out << "facet normal 0 0 0\nouter loop\n";
+            // Replace the last face by a duplicate to exercise the edge topology check.
+            for (int id : faces[(!closed && i == 3) ? 4 : i])
+            {
+                out << "vertex " << p[id] << "\n";
+            }
+            out << "endloop\nendfacet\n";
+        }
+        out << "endsolid tetra\n";
+    };
+    Settings s;
+    s.shape = Shape::Stl;
+    s.stlPath = file.string();
+    s.size.x = 2;
+    writeTetra(true);
+    const auto d = prepare(s);
+    EXPECT_EQ(d.surface->triangles.size(), 4);
+    EXPECT_NEAR(d.area, 2.0, 0.3);
+    EXPECT_NEAR(d.length, 2.0, 1e-8);
+    writeTetra(false);
+    EXPECT_THROW(prepare(s), std::runtime_error);
+    {
+        std::ofstream out(file, std::ios::binary);
+        std::array<char, 84> header{};
+        header[83] = 0x7f;
+        out.write(header.data(), header.size());
+    }
+    EXPECT_THROW(prepare(s), std::runtime_error);
+    std::filesystem::remove(file);
+}
+
+TEST(Solver, ZeroAndInvalidSpeed)
+{
+    const auto d = prepare({});
+    const auto result = solve(d, 0);
+    EXPECT_EQ(result.drag, 0);
+    EXPECT_EQ(result.coefficient, 0);
+    EXPECT_EQ(result.steps, 0);
+    EXPECT_TRUE(trace(d, result.velocity, 0).empty());
+    EXPECT_THROW(solve(d, -1), std::invalid_argument);
+    EXPECT_THROW(solve(d, std::numeric_limits<double>::quiet_NaN()), std::invalid_argument);
+    EXPECT_THROW(trace(d, {}, 1), std::invalid_argument);
+}
+
+TEST(Geometry, BinaryNozzleRetainsOpenChannel)
+{
+    Settings s;
+    s.shape = Shape::Stl;
+    s.stlPath = "examples/Nozzle.stl";
+    s.size.x = 1;
+    const auto d = prepare(s);
+    EXPECT_EQ(d.surface->triangles.size(), 960);
+    EXPECT_GT(d.area, 0.60);
+    EXPECT_LT(d.area, 0.76);
+    for (int x = 0; x < d.nx; ++x)
+    {
+        ASSERT_FALSE(d.solid[d.index(x, d.ny / 2, d.nz / 2)]);
+    }
+    const auto r = solve(d, 12);
+    EXPECT_GT(r.drag, 0);
+    EXPECT_GT(r.velocity[d.index(34, d.ny / 2, d.nz / 2)].x, 0);
+}
+
+TEST(Solver, RejectsInconsistentGridAndWallsAtBoundary)
+{
+    auto d = prepare({});
+    d.solid[0] = 1;
+    EXPECT_THROW(solve(d, 12), std::invalid_argument);
+    d.solid[0] = 0;
+    d.solid.pop_back();
+    EXPECT_THROW(solve(d, 12), std::invalid_argument);
+}
+
+TEST(Solver, CancellationDoesNotPublishPartialResult)
+{
+    const auto d = prepare({});
+    std::stop_source stop;
+    const auto result = solve(d, 5, stop.get_token(), [&](int, auto*) { stop.request_stop(); });
+    EXPECT_TRUE(stop.stop_requested());
+    EXPECT_TRUE(result.velocity.empty());
+}
+
+TEST(Solver, UniformFlowHasNoDragOrVorticity)
+{
+    Settings s;
+    s.resolution = 6;
+    auto d = prepare(s);
+    std::fill(d.solid.begin(), d.solid.end(), 0);
+    const auto result = solve(d, 10);
+    EXPECT_DOUBLE_EQ(result.drag, 0);
+    const auto center = result.velocity[d.index(18, 12, 12)];
+    EXPECT_NEAR(center.x, 10, 0.005);
+    EXPECT_NEAR(center.y, 0, 0.001);
+    EXPECT_NEAR(center.z, 0, 0.001);
+    const auto lines = trace(d, result.velocity, 10);
+    ASSERT_FALSE(lines.empty());
+    EXPECT_NEAR(lines.front().back().vorticity, 0, 0.001);
+}
+
+class SphereGrid : public ::testing::TestWithParam<int>
+{
+};
+
+TEST_P(SphereGrid, DragWakeAndStationaryInterior)
+{
+    Settings s;
+    const int n = GetParam();
+    s.resolution = n;
+    const auto d = prepare(s);
+    const auto r = solve(d, s.speed);
+    ASSERT_EQ(r.velocity.size(), d.solid.size());
+    EXPECT_GT(r.drag, 0);
+    EXPECT_LT(r.fluctuation, 0.1 * r.drag);
+    EXPECT_GT(r.coefficient, 0.1);
+    EXPECT_LT(r.coefficient, 3.0);
+    EXPECT_NEAR(r.drag, 0.5 * airDensity * s.speed * s.speed * d.area * r.coefficient, 1e-8);
+    EXPECT_NEAR(r.reynolds, 400000, 1e-6);
+    EXPECT_LT(r.velocity[d.index(38 * n / 10, 2 * n, 2 * n)].x, 0.85 * s.speed);
+    for (size_t i = 0; i < r.velocity.size(); ++i)
+    {
+        const auto v = r.velocity[i];
+        ASSERT_TRUE(std::isfinite(v.dot(v)));
+        if (d.solid[i])
+        {
+            ASSERT_EQ(v.dot(v), 0);
+        }
+    }
+    const auto lines = trace(d, r.velocity, s.speed);
+    ASSERT_GT(lines.size(), 10);
+    double maxSpin = 0;
+    for (const auto& line : lines)
+    {
+        for (const auto& sample : line)
+        {
+            maxSpin = std::max(maxSpin, sample.vorticity);
+            ASSERT_GT(sample.point.dot(sample.point), 0.16);
+        }
+    }
+    EXPECT_GT(maxSpin, 1);
+    std::cout << "Sphere N = " << n << ", area = " << d.area << ", Cd = " << r.coefficient
+              << ", F = " << r.drag << " N, RMS = " << r.fluctuation << " N\n";
+}
+
+INSTANTIATE_TEST_SUITE_P(Resolution, SphereGrid, ::testing::Values(10, 14, 20));
+
+TEST(Solver, EqualReynoldsNumberPreservesDragCoefficient)
+{
+    Settings s;
+    s.shape = Shape::Cube;
+    s.resolution = 8;
+    s.azimuth = 35;
+    s.elevation = 20;
+    auto d = prepare(s);
+    const auto r = solve(d, 10);
+    s.size.x *= 2;
+    const auto scaled = solve(prepare(s), 5);
+    EXPECT_GT(r.drag, 0);
+    EXPECT_NEAR(scaled.coefficient, r.coefficient, 1e-5);
+    EXPECT_NEAR(scaled.drag, r.drag, 1e-5);
+    std::cout << "Rotated cube Cd = " << r.coefficient << "\n";
+}
+
+TEST(Visualization, AnalyticRotationHasKnownCurl)
+{
+    auto d = prepare({});
+    std::fill(d.solid.begin(), d.solid.end(), 0);
+    std::vector<Vec3> v(d.solid.size());
+    for (int z = 0; z < d.nz; ++z)
+    {
+        for (int y = 0; y < d.ny; ++y)
+        {
+            for (int x = 0; x < d.nx; ++x)
+            {
+                const auto p = d.position({double(x), double(y), double(z)});
+                v[d.index(x, y, z)] = {1, -p.z, p.y};
+            }
+        }
+    }
+    const auto lines = trace(d, v, 1);
+    ASSERT_FALSE(lines.empty());
+    EXPECT_NEAR(lines.front()[0].vorticity, 2, 1e-6);
+}

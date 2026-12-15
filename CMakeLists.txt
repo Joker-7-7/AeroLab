@@ -1,0 +1,89 @@
+cmake_minimum_required(VERSION 3.24)
+if(POLICY CMP0207)
+    cmake_policy(SET CMP0207 NEW)
+endif()
+project(AeroLab VERSION 0.1.0 LANGUAGES CXX)
+configure_file(examples/Nozzle.stl examples/Nozzle.stl COPYONLY)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+if(MSVC)
+    add_compile_options(/utf-8 /permissive- /Zc:__cplusplus /MP)
+endif()
+
+list(PREPEND CMAKE_PREFIX_PATH "$ENV{QT6DIR}" "$ENV{VTK_DIR}" "$ENV{GTest_DIR}")
+option(BUILD_GUI "Build the Qt Quick interactive viewer" ON)
+if(BUILD_GUI)
+    find_package(Qt6 6.5 REQUIRED COMPONENTS Quick QuickControls2)
+    set(viewer_modules GUISupportQtQuick InteractionStyle RenderingOpenGL2)
+endif()
+find_package(VTK 9.3 REQUIRED COMPONENTS
+    CommonCore CommonDataModel FiltersCore FiltersSources IOGeometry ImagingStencil
+    ${viewer_modules})
+find_package(OpenMP QUIET COMPONENTS CXX)
+
+add_library(FlowCore
+    src/Flow.hpp src/Geometry.cpp src/Solver.cpp src/Streamlines.cpp)
+target_include_directories(FlowCore PUBLIC src)
+target_link_libraries(FlowCore PRIVATE VTK::CommonCore VTK::CommonDataModel
+    VTK::FiltersCore VTK::FiltersSources VTK::IOGeometry VTK::ImagingStencil)
+if(OpenMP_CXX_FOUND)
+    target_link_libraries(FlowCore PRIVATE OpenMP::OpenMP_CXX)
+endif()
+
+if(BUILD_GUI)
+    add_library(FlowUi STATIC src/FlowView.hpp src/FlowView.cpp src/Scene.hpp src/Scene.cpp)
+    set_target_properties(FlowUi PROPERTIES AUTOMOC ON)
+    target_link_libraries(FlowUi PUBLIC FlowCore Qt6::Quick Qt6::QuickControls2
+        VTK::GUISupportQtQuick VTK::InteractionStyle VTK::RenderingOpenGL2)
+    vtk_module_autoinit(TARGETS FlowUi MODULES ${VTK_LIBRARIES})
+
+    qt_add_executable(AeroLab WIN32 src/Main.cpp)
+    target_link_libraries(AeroLab PRIVATE FlowUi)
+    vtk_module_autoinit(TARGETS AeroLab MODULES ${VTK_LIBRARIES})
+
+    set(qml_files qml/Main.qml qml/Parameter.qml qml/ShapeButton.qml qml/Metric.qml)
+    qt_add_resources(AeroLab "interface" PREFIX "/" FILES ${qml_files})
+
+    if(WIN32)
+        install(TARGETS AeroLab RUNTIME_DEPENDENCY_SET desktop_dlls RUNTIME DESTINATION .)
+        install(RUNTIME_DEPENDENCY_SET desktop_dlls
+            DIRECTORIES "$<TARGET_FILE_DIR:VTK::CommonCore>" "$<TARGET_FILE_DIR:Qt6::Core>"
+            PRE_EXCLUDE_REGEXES "^api-ms-" "^ext-ms-"
+            POST_EXCLUDE_REGEXES ".*[Ss]ystem32/.*"
+            RUNTIME DESTINATION .)
+        install(CODE "
+            execute_process(COMMAND \"$<TARGET_FILE:Qt6::windeployqt>\"
+                --qmldir \"${CMAKE_CURRENT_SOURCE_DIR}/qml\" --no-translations --no-compiler-runtime --verbose 0
+                \"\${CMAKE_INSTALL_PREFIX}/$<TARGET_FILE_NAME:AeroLab>\"
+                COMMAND_ERROR_IS_FATAL ANY)")
+        install(FILES examples/Nozzle.stl DESTINATION examples)
+    endif()
+endif()
+
+include(CTest)
+if(BUILD_TESTING)
+    set(GTEST_SOURCE_DIR "" CACHE PATH "Optional local GoogleTest source tree")
+    if(GTEST_SOURCE_DIR)
+        set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
+        set(BUILD_GMOCK OFF CACHE BOOL "" FORCE)
+        set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
+        add_subdirectory("${GTEST_SOURCE_DIR}" googletest EXCLUDE_FROM_ALL)
+    else()
+        find_package(GTest CONFIG REQUIRED)
+    endif()
+    include(GoogleTest)
+    add_executable(FlowTests tests/FlowTests.cpp)
+    target_link_libraries(FlowTests PRIVATE FlowCore GTest::gtest_main)
+    gtest_discover_tests(FlowTests DISCOVERY_MODE PRE_TEST)
+    if(BUILD_GUI)
+        find_package(Qt6 REQUIRED COMPONENTS Test)
+        add_executable(ViewerTests tests/ViewerTests.cpp)
+        target_link_libraries(ViewerTests PRIVATE FlowUi GTest::gtest Qt6::Test)
+        qt_add_resources(ViewerTests "viewer_test_ui" PREFIX "/" FILES ${qml_files})
+        vtk_module_autoinit(TARGETS ViewerTests MODULES ${VTK_LIBRARIES})
+        add_test(NAME Viewer.Window COMMAND ViewerTests)
+        set_tests_properties(Viewer.Window PROPERTIES LABELS "gui" TIMEOUT 90)
+    endif()
+endif()

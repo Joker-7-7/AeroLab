@@ -1,0 +1,243 @@
+#include "Scene.hpp"
+
+#include <vtkCamera.h>
+#include <vtkCellArray.h>
+#include <vtkColorTransferFunction.h>
+#include <vtkFloatArray.h>
+#include <vtkLight.h>
+#include <vtkObjectFactory.h>
+#include <vtkPointData.h>
+#include <vtkPoints.h>
+#include <vtkPolyData.h>
+#include <vtkPolyDataMapper.h>
+#include <vtkProperty.h>
+#include <vtkRenderWindow.h>
+#include <vtkTubeFilter.h>
+
+#include <algorithm>
+#include <cmath>
+#include <numbers>
+
+vtkStandardNewMacro(Scene);
+
+namespace
+{
+vtkIdType append(vtkPoints* points, flow::Vec3 p)
+{
+    return points->InsertNextPoint(p.x, p.y, p.z);
+}
+
+void setMesh(vtkActor* actor, vtkPoints* vertices, vtkCellArray* polygons, vtkFloatArray* normals = nullptr)
+{
+    vtkNew<vtkPolyData> data;
+    data->SetPoints(vertices);
+    data->SetPolys(polygons);
+    if (normals)
+    {
+        data->GetPointData()->SetNormals(normals);
+    }
+    vtkNew<vtkPolyDataMapper> mapper;
+    mapper->SetInputData(data);
+    actor->SetMapper(mapper);
+}
+
+void makeBody(vtkActor* actor, const flow::Surface& mesh)
+{
+    vtkNew<vtkPoints> points;
+    vtkNew<vtkCellArray> triangles;
+    vtkNew<vtkFloatArray> normals;
+    normals->SetNumberOfComponents(3);
+    points->Allocate(mesh.vertices.size());
+    normals->Allocate(3 * mesh.normals.size());
+    triangles->AllocateEstimate(mesh.triangles.size(), 3);
+    for (const auto& p : mesh.vertices)
+    {
+        append(points, p);
+    }
+    for (const auto& n : mesh.normals)
+    {
+        normals->InsertNextTuple3(n.x, n.y, n.z);
+    }
+    for (const auto& t : mesh.triangles)
+    {
+        const vtkIdType ids[] = {t[0], t[1], t[2]};
+        triangles->InsertNextCell(3, ids);
+    }
+    setMesh(actor, points, triangles, normals);
+    auto* material = actor->GetProperty();
+    material->SetColor(0.78, 0.84, 0.94);
+    material->SetAmbient(0.14);
+    material->SetDiffuse(0.82);
+    material->SetSpecular(0.28);
+    material->SetSpecularPower(34);
+    material->SetInterpolationToPhong();
+}
+
+void makeGrid(vtkActor* actor)
+{
+    vtkNew<vtkPoints> points;
+    vtkNew<vtkCellArray> lines;
+    for (int i = -10; i <= 10; ++i)
+    {
+        const double a = i * 0.4;
+        const vtkIdType x[] = {append(points, {a, -4, -1.05}), append(points, {a, 4, -1.05})};
+        const vtkIdType y[] = {append(points, {-4, a, -1.05}), append(points, {4, a, -1.05})};
+        lines->InsertNextCell(2, x);
+        lines->InsertNextCell(2, y);
+    }
+    vtkNew<vtkPolyData> data;
+    data->SetPoints(points);
+    data->SetLines(lines);
+    vtkNew<vtkPolyDataMapper> mapper;
+    mapper->SetInputData(data);
+    actor->SetMapper(mapper);
+    actor->GetProperty()->SetColor(0.23, 0.33, 0.45);
+    actor->GetProperty()->SetOpacity(0.38);
+    actor->GetProperty()->LightingOff();
+    actor->PickableOff();
+}
+
+void makeLines(vtkActor* actor, const flow::Lines& curves)
+{
+    vtkNew<vtkPoints> points;
+    vtkNew<vtkCellArray> cells;
+    vtkNew<vtkFloatArray> spin;
+    spin->SetName("Vorticity");
+    for (const auto& line : curves)
+    {
+        cells->InsertNextCell(static_cast<int>(line.size()));
+        for (const auto& sample : line)
+        {
+            cells->InsertCellPoint(append(points, sample.point));
+            spin->InsertNextValue(static_cast<float>(sample.vorticity));
+        }
+    }
+
+    vtkNew<vtkPolyData> data;
+    data->SetPoints(points);
+    data->SetLines(cells);
+    data->GetPointData()->SetScalars(spin);
+
+    vtkNew<vtkTubeFilter> tubes;
+    tubes->SetInputData(data);
+    tubes->SetNumberOfSides(7);
+    tubes->SetRadius(0.0045);
+    tubes->CappingOn();
+
+    vtkNew<vtkColorTransferFunction> colors;
+    colors->AddRGBPoint(0.0, 0.18, 0.68, 0.98);
+    colors->AddRGBPoint(0.5, 0.23, 0.88, 0.88);
+    colors->AddRGBPoint(1.7, 0.99, 0.80, 0.35);
+    colors->AddRGBPoint(3.5, 1.00, 0.35, 0.21);
+    vtkNew<vtkPolyDataMapper> mapper;
+    mapper->SetInputConnection(tubes->GetOutputPort());
+    mapper->SetLookupTable(colors);
+    mapper->UseLookupTableScalarRangeOn();
+    actor->SetMapper(mapper);
+    actor->GetProperty()->SetColor(0.18, 0.75, 0.97);
+    actor->GetProperty()->SetAmbient(0.77);
+    actor->GetProperty()->SetDiffuse(0.23);
+    actor->PickableOff();
+}
+
+// Small arrowheads at the inlet stay aligned with the actual wind after camera rotations.
+void makeArrows(vtkActor* actor, const flow::Frame& frame)
+{
+    vtkNew<vtkPoints> points;
+    vtkNew<vtkCellArray> triangles;
+    for (int j = -2; j <= 2; ++j)
+    {
+        const flow::Vec3 base{-2.15, 0, j * 0.35};
+        const auto tip = append(points, frame.toWorld(base + flow::Vec3{0.12, 0, 0}));
+        constexpr int sides = 12;
+        for (int i = 0; i < sides; ++i)
+        {
+            const double a = 2 * std::numbers::pi * i / sides;
+            append(points, frame.toWorld(base + flow::Vec3{0, 0.03 * std::cos(a), 0.03 * std::sin(a)}));
+            const vtkIdType face[] = {tip, tip + 1 + i, tip + 1 + (i + 1) % sides};
+            triangles->InsertNextCell(3, face);
+        }
+    }
+    setMesh(actor, points, triangles);
+    actor->GetProperty()->SetColor(0.65, 0.92, 1.0);
+    actor->GetProperty()->LightingOff();
+    actor->PickableOff();
+}
+} // namespace
+
+void Scene::initialize(vtkRenderWindow* window)
+{
+    window->AddRenderer(renderer_);
+    renderer_->SetBackground(0.055, 0.091, 0.143);
+    renderer_->SetBackground2(0.092, 0.147, 0.222);
+    renderer_->GradientBackgroundOn();
+    renderer_->UseFXAAOn();
+    renderer_->AutomaticLightCreationOff();
+    auto light = [this](flow::Vec3 p, flow::Vec3 color, double intensity) {
+        vtkNew<vtkLight> source;
+        source->SetLightTypeToCameraLight();
+        source->SetPosition(p.x, p.y, p.z);
+        source->SetColor(color.x, color.y, color.z);
+        source->SetIntensity(intensity);
+        renderer_->AddLight(source);
+    };
+    light({-0.65, 0.9, 1}, {1, 0.99, 0.96}, 1.0);
+    light({0.7, 0.2, 0.4}, {0.52, 0.7, 1}, 0.52);
+    light({0.6, 0.4, -0.75}, {0.55, 0.95, 1.0}, 0.95);
+
+    makeGrid(grid_);
+    renderer_->AddActor(grid_);
+    renderer_->AddActor(body_);
+    renderer_->AddActor(lines_);
+    renderer_->AddActor(arrows_);
+}
+
+void Scene::show(const Snapshot& s, Display options)
+{
+    if (s.surface && s.surface != snapshot_.surface)
+    {
+        makeBody(body_, *s.surface);
+        makeArrows(arrows_, s.surface->frame);
+    }
+    if (s.lines && !s.lines->empty() && s.lines != snapshot_.lines)
+    {
+        makeLines(lines_, *s.lines);
+    }
+    snapshot_ = s;
+    setDisplay(options);
+    renderer_->ResetCameraClippingRange();
+}
+
+void Scene::setDisplay(Display options)
+{
+    body_->SetVisibility(snapshot_.surface != nullptr);
+    lines_->SetVisibility(options.lines && snapshot_.lines && !snapshot_.lines->empty());
+    if (auto* mapper = lines_->GetMapper())
+    {
+        mapper->SetScalarVisibility(options.vorticity);
+    }
+    arrows_->SetVisibility(options.lines && snapshot_.flowing);
+    grid_->SetVisibility(options.grid);
+}
+
+void Scene::camera(int view, double aspect)
+{
+    auto* c = renderer_->GetActiveCamera();
+    c->ParallelProjectionOn();
+    c->SetFocalPoint(0.15, 0, 0);
+    if (view == 1)
+    {
+        c->SetPosition(0.15, -8, 0);
+    }
+    else if (view == 2)
+    {
+        c->SetPosition(0.15, 0, 8);
+    }
+    else
+    {
+        c->SetPosition(-3.3, -9, 3.25);
+    }
+    c->SetViewUp(0, view == 2 ? 1 : 0, view == 2 ? 0 : 1);
+    c->SetParallelScale(std::max(1.65, 3.22 / std::max(0.6, aspect)));
+    renderer_->ResetCameraClippingRange();
+}

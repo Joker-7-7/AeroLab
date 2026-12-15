@@ -1,0 +1,169 @@
+#include "FlowView.hpp"
+
+#include <algorithm>
+#include <exception>
+#include <utility>
+
+FlowView::FlowView(QQuickItem* parent) : QQuickVTKItem(parent)
+{
+    pool_.setMaxThreadCount(1);
+}
+
+FlowView::~FlowView()
+{
+    cancellation_.request_stop();
+    pool_.clear();
+    // The worker may post a queued invocation to this item until it returns.
+    pool_.waitForDone();
+}
+
+bool FlowView::event(QEvent* event)
+{
+    // VTK 9.5 on Qt 6 forwards even queued QObject calls to the interactor.
+    // Preserve Qt's delivery and destruction semantics for non-input events.
+    if (event->type() == QEvent::MetaCall || event->type() == QEvent::DeferredDelete)
+    {
+        return QQuickItem::event(event);
+    }
+    return QQuickVTKItem::event(event);
+}
+
+QQuickVTKItem::vtkUserData FlowView::initializeVTK(vtkRenderWindow* window)
+{
+    vtkNew<Scene> scene;
+    scene->initialize(window);
+    scene->show(snapshot_, display_);
+    scene->camera(cameraView_, width() / std::max(1.0, height()));
+    return scene;
+}
+
+void FlowView::camera(int view)
+{
+    cameraView_ = view;
+    const auto aspect = width() / std::max(1.0, height());
+    dispatch_async([view, aspect](vtkRenderWindow*, vtkUserData data) {
+        Scene::SafeDownCast(data)->camera(view, aspect);
+    });
+}
+
+void FlowView::setDisplay(bool lines, bool vorticity, bool grid)
+{
+    display_ = {lines, vorticity, grid};
+    dispatch_async([options = display_](vtkRenderWindow*, vtkUserData data) {
+        Scene::SafeDownCast(data)->setDisplay(options);
+    });
+}
+
+void FlowView::present(Snapshot snapshot)
+{
+    snapshot_ = std::move(snapshot);
+    dispatch_async([state = snapshot_, options = display_](vtkRenderWindow*, vtkUserData data) {
+        Scene::SafeDownCast(data)->show(state, options);
+    });
+}
+
+void FlowView::cancel()
+{
+    cancellation_.request_stop();
+    pool_.clear();
+    running_ = false;
+    progress_ = 0;
+    result_.clear();
+    error_.clear();
+    present({snapshot_.surface, {}, false});
+    emit statusChanged();
+}
+
+void FlowView::simulate(int shape, const QUrl& file, double xMm, double yMm, double zMm, double speed,
+                        double azimuth, double elevation, int resolution)
+{
+    cancellation_.request_stop();
+    pool_.clear();
+    cancellation_ = std::stop_source{};
+    const flow::Settings settings{static_cast<flow::Shape>(shape),
+                                  file.toLocalFile().toStdString(),
+                                  {xMm / 1000, yMm / 1000, zMm / 1000},
+                                  speed,
+                                  azimuth,
+                                  elevation,
+                                  resolution};
+    running_ = true;
+    progress_ = 0;
+    result_.clear();
+    error_.clear();
+    present({});
+    emit statusChanged();
+    pool_.start([this, settings, stop = cancellation_.get_token()] { calculate(settings, stop); });
+}
+
+void FlowView::calculate(const flow::Settings& settings, std::stop_token stop)
+{
+    // Only the GUI thread mutates item state. A queued update from a cancelled
+    // calculation must also be ignored if the next one has already started.
+    const auto post = [this, stop](auto fn) {
+        QMetaObject::invokeMethod(
+            this,
+            [this, stop, update = std::move(fn)] {
+                if (!stop.stop_requested())
+                {
+                    update();
+                    emit statusChanged();
+                }
+            },
+            Qt::QueuedConnection);
+    };
+    try
+    {
+        if (stop.stop_requested())
+        {
+            return;
+        }
+        const auto d = flow::prepare(settings);
+        if (stop.stop_requested())
+        {
+            return;
+        }
+        post([this, surface = d.surface, speed = settings.speed] { present({surface, {}, speed > 0}); });
+        auto makeLines = [&](const std::vector<flow::Vec3>& field) {
+            return std::make_shared<const flow::Lines>(flow::trace(d, field, settings.speed));
+        };
+        auto progress = [&](int percent, const std::vector<flow::Vec3>* preview) {
+            auto lines = preview ? makeLines(*preview) : nullptr;
+            post([this, percent, lines, surface = d.surface] {
+                progress_ = percent;
+                if (lines)
+                {
+                    present({surface, lines, true});
+                }
+            });
+        };
+        const auto r = flow::solve(d, settings.speed, stop, progress);
+        if (stop.stop_requested())
+        {
+            return;
+        }
+        Snapshot state{d.surface, makeLines(r.velocity), settings.speed > 0};
+        const QVariantMap values{{"force", r.drag},
+                                 {"cd", r.coefficient},
+                                 {"area", d.area},
+                                 {"re", r.reynolds},
+                                 {"rms", r.fluctuation},
+                                 {"steps", r.steps},
+                                 {"cells", static_cast<int>(d.solid.size())}};
+        post([this, state, values] {
+            present(state);
+            result_ = values;
+            progress_ = 100;
+            running_ = false;
+        });
+    }
+    catch (const std::exception& e)
+    {
+        post([this, message = QString::fromUtf8(e.what())] {
+            present({});
+            error_ = message;
+            running_ = false;
+            progress_ = 0;
+        });
+    }
+}

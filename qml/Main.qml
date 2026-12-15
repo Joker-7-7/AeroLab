@@ -1,0 +1,659 @@
+import QtQuick
+import QtQuick.Controls.Basic
+import QtQuick.Layouts
+import QtQuick.Dialogs
+import AeroLab 1.0
+
+ApplicationWindow {
+    id: root
+    width: 1340
+    height: 850
+    minimumWidth: 1000
+    minimumHeight: 680
+    visible: true
+    title: "AeroLab · Аэродинамическая труба"
+    color: "#0d1520"
+    font.family: "Segoe UI"
+    font.pixelSize: 14
+
+    property int shape: 0
+    property url stl
+    property int quality: 0
+    property int cameraMode: 0
+    property bool initialized: false
+    readonly property var names: ["Сфера", "Куб", "Брусок", "STL"]
+    readonly property var resolutions: [10, 14, 20]
+    readonly property bool ready: view.progress === 100 && !delay.running
+    readonly property bool busy: view.running || delay.running
+    readonly property string fileName: decodeURIComponent(stl.toString().split("/").pop())
+    readonly property string modelName: shape === 3 ? fileName : shape === 2 ? "Параллелепипед" : names[shape]
+    readonly property var numbers: view.result
+    readonly property string status: view.error ? "Ошибка" : busy ? "Расчёт " + view.progress + " %"
+                                            : ready ? "Готово" : "Остановлено"
+
+    function format(value, digits) {
+        if (!ready || value === undefined) return "—"
+        if (value !== 0 && (Math.abs(value) < Math.pow(10, -digits) || Math.abs(value) >= 1e6))
+            return value.toExponential(2).replace(".", ",")
+        return value.toLocaleString(Qt.locale("ru_RU"), "f", digits)
+    }
+    function run() {
+        delay.stop()
+        view.simulate(shape, stl, dimX.value, dimY.value, dimZ.value,
+                      speed.value, azimuth.value, elevation.value, resolutions[quality])
+    }
+    function change() {
+        if (!initialized) return
+        if (!delay.running) view.cancel()
+        delay.restart()
+    }
+    function openStl(file) {
+        stl = file
+        shape = 3
+        run()
+    }
+    function display() {
+        view.setDisplay(lines.checked, spin.checked, grid.checked)
+    }
+
+    Component.onCompleted: {
+        initialized = true
+        run()
+    }
+
+    Timer { id: delay; interval: 320; onTriggered: root.run() }
+    FileDialog {
+        id: fileDialog
+        title: "Загрузить замкнутую 3D-модель"
+        nameFilters: ["STL (*.stl *.STL)"]
+        onAccepted: root.openStl(selectedFile)
+    }
+
+    component Rule: Rectangle {
+        Layout.fillWidth: true
+        implicitHeight: 1
+        color: "#283648"
+    }
+    component Caption: Label {
+        color: "#93a8c0"
+        font.pixelSize: 11
+        font.weight: Font.DemiBold
+        font.letterSpacing: 1.4
+    }
+    component Action: Button {
+        id: item
+        property bool highlight: false
+        property bool filled: false
+        hoverEnabled: true
+        horizontalPadding: 13
+        implicitHeight: 34
+        background: Rectangle {
+            radius: 7
+            color: item.filled ? (item.hovered ? "#84efdd" : "#56dfcb")
+                 : item.highlight ? "#194547" : item.hovered ? "#26394e" : "#192535"
+            border.color: item.filled ? color : item.highlight ? "#38766f" : "#304055"
+        }
+        contentItem: Label {
+            text: item.text
+            color: item.filled ? "#082828" : item.highlight ? "#77ebda" : "#c2d0e0"
+            font.pixelSize: 13
+            font.weight: item.filled ? Font.DemiBold : Font.Medium
+            verticalAlignment: Text.AlignVCenter
+            horizontalAlignment: Text.AlignHCenter
+        }
+    }
+    component Toggle: AbstractButton {
+        id: check
+        checkable: true
+        checked: true
+        hoverEnabled: true
+        implicitHeight: 30
+        onClicked: root.display()
+        contentItem: Row {
+            spacing: 8
+            Rectangle {
+                anchors.verticalCenter: parent.verticalCenter
+                width: 29
+                height: 16
+                radius: 8
+                color: check.checked ? "#2eaa9b" : "#3e4c60"
+                Rectangle {
+                    width: 12
+                    height: 12
+                    radius: 6
+                    x: check.checked ? 15 : 2
+                    y: 2
+                    color: "#e5f4f8"
+                }
+            }
+            Label {
+                anchors.verticalCenter: parent.verticalCenter
+                color: check.hovered ? "white" : "#c3d1e2"
+                text: check.text
+                font.pixelSize: 13
+            }
+        }
+        opacity: enabled ? 1 : 0.48
+    }
+    component Dimension: ColumnLayout {
+        id: dimension
+        required property string title
+        required property real value
+        Layout.fillWidth: true
+        Layout.preferredWidth: 1
+        spacing: 6
+        Label {
+            text: dimension.title
+            color: "#afbed1"
+            font.pixelSize: 13
+        }
+        Rectangle {
+            Layout.fillWidth: true
+            implicitHeight: 36
+            color: "#0e1723"
+            radius: 6
+            border.color: input.activeFocus ? "#59dece" : "#344358"
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 9
+                anchors.rightMargin: 9
+                spacing: 2
+                TextInput {
+                    id: input
+                    Layout.fillWidth: true
+                    color: "#e5eef7"
+                    font.pixelSize: 14
+                    text: dimension.value
+                    selectByMouse: true
+                    clip: true
+                    maximumLength: 6
+                    validator: RegularExpressionValidator { regularExpression: /[0-9]*/ }
+                    onEditingFinished: {
+                        const updated = text ? Math.max(1, Math.min(100000, Number(text))) : dimension.value
+                        text = String(updated)
+                        if (updated !== dimension.value) {
+                            dimension.value = updated
+                            root.change()
+                        }
+                    }
+                    onAccepted: focus = false
+                    onActiveFocusChanged: if (activeFocus) selectAll()
+                }
+                Label { text: "мм"; color: "#899db4"; font.pixelSize: 12 }
+            }
+        }
+    }
+
+    ColumnLayout {
+        anchors.fill: parent
+        spacing: 0
+
+        Rectangle {
+            Layout.fillWidth: true
+            implicitHeight: 64
+            color: "#111c2a"
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 24
+                anchors.rightMargin: 22
+                spacing: 12
+                Canvas {
+                    implicitWidth: 39
+                    implicitHeight: 34
+                    onPaint: {
+                        const c = getContext("2d")
+                        c.reset()
+                        c.lineWidth = 3.2
+                        c.lineCap = "round"
+                        for (let i = 0; i < 3; ++i) {
+                            c.strokeStyle = i === 0 ? "#66ead7" : i === 1 ? "#42c5df" : "#469bf2"
+                            c.beginPath()
+                            c.moveTo(3 + 3*i, 14 + i*7)
+                            c.bezierCurveTo(22, 14+i*7, 16, 5+i*7, 36-3*i, 5+i*7)
+                            c.stroke()
+                        }
+                    }
+                }
+                Label { text: "AeroLab"; color: "#f5f8fc"; font.pixelSize: 23; font.weight: Font.DemiBold }
+                Rectangle { Layout.leftMargin: 9; Layout.rightMargin: 9; width: 1; height: 23; color: "#334355" }
+                Label { text: "Аэродинамическая труба"; color: "#a9bace"; font.pixelSize: 15 }
+                Item { Layout.fillWidth: true }
+                Action { text: "О расчёте"; onClicked: info.open() }
+            }
+        }
+        Rule {}
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            spacing: 0
+
+            Rectangle {
+                Layout.preferredWidth: 328
+                Layout.fillHeight: true
+                color: "#121d2b"
+
+                ColumnLayout {
+                    anchors.fill: parent
+                    anchors.margins: 20
+                    spacing: 13
+                    ScrollView {
+                        id: scroller
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        contentWidth: availableWidth
+                        clip: true
+                        ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                        ColumnLayout {
+                            width: scroller.availableWidth
+                            spacing: 14
+                            Caption { text: "ГЕОМЕТРИЯ" }
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 7
+                                Repeater {
+                                    model: root.names
+                                    ShapeButton {
+                                        required property int index
+                                        required property string modelData
+                                        Layout.fillWidth: true
+                                        Layout.preferredWidth: 1
+                                        shape: index
+                                        text: modelData
+                                        selected: root.shape === index
+                                        objectName: "shape" + index
+                                        onClicked: {
+                                            if (index === 3) fileDialog.open()
+                                            else if (root.shape !== index) {
+                                                root.shape = index
+                                                root.run()
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            Label {
+                                visible: root.shape === 3
+                                text: root.fileName
+                                Layout.fillWidth: true
+                                elide: Text.ElideMiddle
+                                color: "#6de6d4"
+                                font.pixelSize: 13
+                            }
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 8
+                                Dimension {
+                                    id: dimX
+                                    title: ["Диаметр", "Ребро", "X", "Наибольший габарит"][root.shape]
+                                    value: 500
+                                }
+                                Dimension { id: dimY; title: "Y"; value: 300; visible: root.shape === 2 }
+                                Dimension { id: dimZ; title: "Z"; value: 200; visible: root.shape === 2 }
+                            }
+                            Rule { Layout.topMargin: 5; Layout.bottomMargin: 4 }
+                            Caption { text: "ВОЗДУШНЫЙ ПОТОК" }
+                            Parameter {
+                                id: speed
+                                objectName: "speed"
+                                Layout.fillWidth: true
+                                title: "Скорость"
+                                suffix: "м/с"
+                                value: 12
+                                minimum: 0
+                                maximum: 70
+                                decimals: 1
+                                onEdited: root.change()
+                            }
+                            Parameter {
+                                id: azimuth
+                                objectName: "azimuth"
+                                Layout.fillWidth: true
+                                title: "Азимут"
+                                suffix: "°"
+                                value: 0
+                                minimum: -180
+                                maximum: 180
+                                onEdited: root.change()
+                            }
+                            Parameter {
+                                id: elevation
+                                Layout.fillWidth: true
+                                title: "Угол подъёма"
+                                suffix: "°"
+                                value: 0
+                                minimum: -90
+                                maximum: 90
+                                onEdited: root.change()
+                            }
+                            Rule { Layout.topMargin: 4; Layout.bottomMargin: 3 }
+                            Caption { text: "РАЗРЕШЕНИЕ СЕТКИ" }
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 6
+                                Repeater {
+                                    model: ["Быстро", "Средне", "Детально"]
+                                    Action {
+                                        required property string modelData
+                                        required property int index
+                                        Layout.fillWidth: true
+                                        Layout.preferredWidth: 1
+                                        horizontalPadding: 4
+                                        text: modelData
+                                        highlight: root.quality === index
+                                        onClicked: {
+                                            root.quality = index
+                                            root.run()
+                                        }
+                                    }
+                                }
+                            }
+                            Label {
+                                text: {
+                                    const n = root.resolutions[root.quality]
+                                    return 8*n + " × " + 4*n + " × " + 4*n + "   ·   "
+                                        + (128*n*n*n).toLocaleString(Qt.locale("ru_RU"), "f", 0) + " узлов"
+                                }
+                                color: "#8da2ba"
+                                font.pixelSize: 12
+                            }
+                            Item { implicitHeight: 1 }
+                        }
+                    }
+                    Action {
+                        id: runButton
+                        objectName: "runButton"
+                        Layout.fillWidth: true
+                        implicitHeight: 45
+                        filled: !view.running
+                        text: view.running ? "Остановить расчёт" : root.ready ? "Пересчитать" : "Рассчитать"
+                        onClicked: {
+                            if (view.running) view.cancel()
+                            else root.run()
+                        }
+                    }
+                }
+            }
+            Rectangle { Layout.fillHeight: true; width: 1; color: "#2b3849" }
+
+            ColumnLayout {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                spacing: 0
+                Rectangle {
+                    Layout.fillWidth: true
+                    implicitHeight: 58
+                    color: "#111c2a"
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: 21
+                        anchors.rightMargin: 20
+                        spacing: 18
+                        Toggle { id: lines; text: "Линии тока"; objectName: "linesToggle" }
+                        Toggle { id: spin; text: "Завихренность"; enabled: lines.checked }
+                        Toggle { id: grid; text: "Сетка" }
+                        Item { Layout.fillWidth: true }
+                        RowLayout {
+                            spacing: 5
+                            Repeater {
+                                model: ["3D", "Сбоку", "Сверху"]
+                                Action {
+                                    required property string modelData
+                                    required property int index
+                                    text: modelData
+                                    highlight: root.cameraMode === index
+                                    objectName: "camera" + index
+                                    onClicked: {
+                                        root.cameraMode = index
+                                        view.camera(index)
+                                    }
+                                    ToolTip.visible: hovered
+                                    ToolTip.delay: 600
+                                    ToolTip.text: "Вернуть вид " + modelData.toLowerCase()
+                                }
+                            }
+                        }
+                    }
+                }
+                Rule {}
+                Item {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    clip: true
+                    FlowView {
+                        id: view
+                        anchors.fill: parent
+                        objectName: "flowView"
+                        focus: true
+                    }
+                    Rectangle {
+                        width: parent.width * view.progress / 100
+                        height: 3
+                        color: "#59dcc8"
+                        visible: view.running
+                    }
+                    Rectangle {
+                        anchors.fill: description
+                        anchors.margins: -9
+                        color: "#cc121f2e"
+                        radius: 7
+                    }
+                    Column {
+                        id: description
+                        anchors.left: parent.left
+                        anchors.top: parent.top
+                        anchors.margins: 23
+                        spacing: 4
+                        Label {
+                            text: root.modelName
+                            width: Math.min(implicitWidth, 450, view.width - 210)
+                            elide: Text.ElideMiddle
+                            color: "#edf5ff"
+                            font.pixelSize: 20
+                            font.weight: Font.DemiBold
+                        }
+                        Label {
+                            text: speed.value.toFixed(1).replace(".", ",") + " м/с    ·    "
+                                + azimuth.value + "° азимут    ·    " + elevation.value + "° подъём"
+                            color: "#a1b6ce"
+                            font.pixelSize: 13
+                        }
+                    }
+                    Rectangle {
+                        anchors.top: parent.top
+                        anchors.right: parent.right
+                        anchors.margins: 21
+                        color: "#b00f1a28"
+                        height: 32
+                        radius: 16
+                        width: statusLine.implicitWidth + 26
+                        Row {
+                            id: statusLine
+                            anchors.centerIn: parent
+                            spacing: 8
+                            Rectangle {
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: 7
+                                height: 7
+                                radius: 4
+                                color: view.error ? "#ff8669" : root.ready ? "#5cdec2" : "#fac674"
+                            }
+                            Label { text: root.status; font.pixelSize: 13; color: "#cfdceb" }
+                        }
+                    }
+                    Rectangle {
+                        anchors.centerIn: parent
+                        visible: !!view.error
+                        color: "#301f24"
+                        radius: 9
+                        border.color: "#8f5149"
+                        width: Math.min(parent.width - 90, 460)
+                        height: failure.implicitHeight + 32
+                        Label {
+                            id: failure
+                            anchors.centerIn: parent
+                            width: parent.width - 34
+                            text: view.error
+                            color: "#ffc4af"
+                            wrapMode: Text.Wrap
+                        }
+                    }
+                    Rectangle {
+                        anchors.fill: legend
+                        anchors.margins: -9
+                        visible: legend.visible
+                        color: "#c80e1825"
+                        radius: 7
+                    }
+                    Column {
+                        id: legend
+                        visible: lines.checked && spin.checked && speed.value > 0 && !view.error
+                        anchors.bottom: parent.bottom
+                        anchors.left: parent.left
+                        anchors.margins: 23
+                        spacing: 7
+                        Label {
+                            text: "Завихренность  |ω| L / U"
+                            color: "#c3d2e4"
+                            font.pixelSize: 12
+                        }
+                        Rectangle {
+                            width: 198
+                            height: 5
+                            radius: 3
+                            gradient: Gradient {
+                                orientation: Gradient.Horizontal
+                                GradientStop { position: 0; color: "#2eadfa" }
+                                GradientStop { position: 0.143; color: "#3be0e0" }
+                                GradientStop { position: 0.486; color: "#fccc59" }
+                                GradientStop { position: 1; color: "#ff5936" }
+                            }
+                        }
+                        Row {
+                            spacing: 0
+                            Repeater {
+                                model: ["0", "1", "2", "3,5+"]
+                                Label {
+                                    required property string modelData
+                                    text: modelData
+                                    width: modelData === "3,5+" ? 30 : 57
+                                    color: "#a5b8d0"
+                                    font.pixelSize: 11
+                                }
+                            }
+                        }
+                    }
+                    Label {
+                        anchors.right: parent.right
+                        anchors.bottom: parent.bottom
+                        anchors.margins: 23
+                        text: "ЛКМ · вращение       Колесо · масштаб"
+                        padding: 5
+                        background: Rectangle { color: "#bb0e1825"; radius: 6 }
+                        color: "#9cb1c8"
+                        font.pixelSize: 12
+                    }
+                    DropArea {
+                        anchors.fill: parent
+                        onDropped: function(drop) {
+                            if (drop.hasUrls && /\.stl$/i.test(drop.urls[0].toString())) {
+                                root.openStl(drop.urls[0])
+                                drop.acceptProposedAction()
+                            }
+                        }
+                    }
+                }
+                Rule {}
+                Rectangle {
+                    Layout.fillWidth: true
+                    implicitHeight: 132
+                    color: "#111c2a"
+                    ColumnLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: 23
+                        anchors.rightMargin: 23
+                        anchors.topMargin: 17
+                        anchors.bottomMargin: 16
+                        spacing: 9
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 15
+                            Metric {
+                                Layout.fillWidth: true
+                                Layout.preferredWidth: 245
+                                primary: true
+                                title: "Сила сопротивления"
+                                value: root.format(root.numbers.force, 2)
+                                unit: "Н"
+                            }
+                            Metric {
+                                Layout.fillWidth: true
+                                Layout.preferredWidth: 200
+                                title: "Коэффициент Cᴅ"
+                                value: speed.value === 0 ? "—" : root.format(root.numbers.cd, 3)
+                            }
+                            Metric {
+                                Layout.fillWidth: true
+                                Layout.preferredWidth: 220
+                                title: "Площадь проекции"
+                                value: root.format(root.numbers.area, 4)
+                                unit: "м²"
+                            }
+                            Metric {
+                                Layout.fillWidth: true
+                                Layout.preferredWidth: 215
+                                title: "Число Рейнольдса"
+                                value: root.format(root.numbers.re, 0)
+                            }
+                        }
+                        Rule {}
+                        RowLayout {
+                            Label {
+                                text: "Оценочный расчёт  ·  LBM D3Q19  ·  ρ = 1,225 кг/м³"
+                                color: "#8fa4bf"
+                                font.pixelSize: 12
+                            }
+                            Item { Layout.fillWidth: true }
+                            Label {
+                                text: root.ready && speed.value > 0
+                                    ? root.numbers.steps + " шагов   ·   σ силы " + root.format(root.numbers.rms, 2) + " Н" : ""
+                                color: "#8fa4bf"
+                                font.pixelSize: 12
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Dialog {
+        id: info
+        anchors.centerIn: parent
+        modal: true
+        width: Math.min(545, root.width - 40)
+        padding: 24
+        background: Rectangle { radius: 13; color: "#182535"; border.color: "#3f5166" }
+        contentItem: ColumnLayout {
+            spacing: 15
+            Label { text: "Как устроен расчёт"; color: "#edf6ff"; font.pixelSize: 21; font.bold: true }
+            Repeater {
+                model: [
+                    "Ветер направлен вдоль +X при нулевых углах. Азимут поворачивает его к +Y, угол подъёма — к +Z. Вращение камеры не меняет расчёт.",
+                    "Для STL укажите наибольший габарит в миллиметрах. Модель должна быть замкнутой. Тонкие стенки и зазоры меньше шага сетки могут исчезнуть.",
+                    "Решатель LBM D3Q19 с моделью Смагоринского вычисляет поле скорости. Сила вдоль потока получена по обмену импульсом на границе и усреднена за последнюю треть расчёта. σ показывает её колебания.",
+                    "Цвет показывает безразмерный модуль ротора скорости. Красные зоны возможны и при сильном сдвиге без замкнутого вихря.",
+                    "Это предварительная оценка. Сравните результаты на нескольких сетках. Модель не прошла инженерную валидацию и не учитывает сжимаемость воздуха."
+                ]
+                Label {
+                    required property string modelData
+                    Layout.fillWidth: true
+                    text: modelData
+                    wrapMode: Text.Wrap
+                    color: "#c3d1e2"
+                    font.pixelSize: 14
+                }
+            }
+            Action { Layout.alignment: Qt.AlignRight; text: "Понятно"; filled: true; onClicked: info.close() }
+        }
+    }
+}
