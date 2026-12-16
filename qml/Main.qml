@@ -1,4 +1,5 @@
 import QtQuick
+import QtCore
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import QtQuick.Dialogs
@@ -11,31 +12,45 @@ ApplicationWindow {
     minimumWidth: 1000
     minimumHeight: 680
     visible: true
-    title: "AeroLab · Аэродинамическая труба"
+    title: "AeroLab · " + qsTr("Wind tunnel")
+    locale: Qt.locale(preferences.locale === "en" ? "en_US" : "ru_RU")
     color: "#0d1520"
     font.family: "Segoe UI"
     font.pixelSize: 14
+
+    Settings {
+        id: preferences
+        category: "ui"
+        property string locale: "ru"
+    }
+
+    function setLanguage(code) {
+        preferences.locale = code
+        // An empty uiLanguage restores the English source strings.
+        Qt.uiLanguage = code === "en" ? "" : "ru"
+    }
 
     property int shape: 0
     property url stl
     property int quality: 0
     property int cameraMode: 0
     property bool initialized: false
-    readonly property var names: ["Сфера", "Куб", "Брусок", "STL"]
+    readonly property var names: [qsTr("Sphere"), qsTr("Cube"), qsTr("Box"), "STL"]
     readonly property var resolutions: [10, 14, 20]
     readonly property bool ready: view.progress === 100 && !delay.running
     readonly property bool busy: view.running || delay.running
     readonly property string fileName: decodeURIComponent(stl.toString().split("/").pop())
-    readonly property string modelName: shape === 3 ? fileName : shape === 2 ? "Параллелепипед" : names[shape]
+    readonly property string modelName: shape === 3 ? fileName
+                                          : shape === 2 ? qsTr("Rectangular box") : names[shape]
     readonly property var numbers: view.result
-    readonly property string status: view.error ? "Ошибка" : busy ? "Расчёт " + view.progress + " %"
-                                            : ready ? "Готово" : "Остановлено"
+    readonly property string status: view.error ? qsTr("Error") : busy ? qsTr("Running %1%").arg(view.progress)
+                                            : ready ? qsTr("Ready") : qsTr("Stopped")
 
     function format(value, digits) {
         if (!ready || value === undefined) return "—"
         if (value !== 0 && (Math.abs(value) < Math.pow(10, -digits) || Math.abs(value) >= 1e6))
-            return value.toExponential(2).replace(".", ",")
-        return value.toLocaleString(Qt.locale("ru_RU"), "f", digits)
+            return value.toLocaleString(root.locale, "e", 2)
+        return value.toLocaleString(root.locale, "f", digits)
     }
     function run() {
         delay.stop()
@@ -57,6 +72,7 @@ ApplicationWindow {
     }
 
     Component.onCompleted: {
+        setLanguage(preferences.locale === "en" ? "en" : "ru")
         initialized = true
         run()
     }
@@ -64,7 +80,7 @@ ApplicationWindow {
     Timer { id: delay; interval: 320; onTriggered: root.run() }
     FileDialog {
         id: fileDialog
-        title: "Загрузить замкнутую 3D-модель"
+        title: qsTr("Open a closed 3D model")
         nameFilters: ["STL (*.stl *.STL)"]
         onAccepted: root.openStl(selectedFile)
     }
@@ -179,7 +195,7 @@ ApplicationWindow {
                     onAccepted: focus = false
                     onActiveFocusChanged: if (activeFocus) selectAll()
                 }
-                Label { text: "мм"; color: "#899db4"; font.pixelSize: 12 }
+                Label { text: qsTr("mm"); color: "#899db4"; font.pixelSize: 12 }
             }
         }
     }
@@ -216,9 +232,24 @@ ApplicationWindow {
                 }
                 Label { text: "AeroLab"; color: "#f5f8fc"; font.pixelSize: 23; font.weight: Font.DemiBold }
                 Rectangle { Layout.leftMargin: 9; Layout.rightMargin: 9; width: 1; height: 23; color: "#334355" }
-                Label { text: "Аэродинамическая труба"; color: "#a9bace"; font.pixelSize: 15 }
+                Label { text: qsTr("Wind tunnel"); color: "#a9bace"; font.pixelSize: 15 }
                 Item { Layout.fillWidth: true }
-                Action { text: "О расчёте"; onClicked: info.open() }
+                RowLayout {
+                    spacing: 4
+                    Repeater {
+                        model: ["ru", "en"]
+                        Action {
+                            required property string modelData
+                            objectName: "language_" + modelData
+                            text: modelData === "ru" ? "Русский" : "English"
+                            highlight: preferences.locale === modelData
+                            Accessible.checked: highlight
+                            onClicked: root.setLanguage(modelData)
+                        }
+                    }
+                }
+                Rectangle { Layout.leftMargin: 3; Layout.rightMargin: 3; width: 1; height: 23; color: "#334355" }
+                Action { objectName: "aboutButton"; text: qsTr("About the simulation"); onClicked: info.open() }
             }
         }
         Rule {}
@@ -246,7 +277,7 @@ ApplicationWindow {
                         ColumnLayout {
                             width: scroller.availableWidth
                             spacing: 14
-                            Caption { text: "ГЕОМЕТРИЯ" }
+                            Caption { text: qsTr("GEOMETRY") }
                             RowLayout {
                                 Layout.fillWidth: true
                                 spacing: 7
@@ -284,20 +315,21 @@ ApplicationWindow {
                                 spacing: 8
                                 Dimension {
                                     id: dimX
-                                    title: ["Диаметр", "Ребро", "X", "Наибольший габарит"][root.shape]
+                                    title: [qsTr("Diameter"), qsTr("Edge length"), "X",
+                                            qsTr("Largest dimension")][root.shape]
                                     value: 500
                                 }
                                 Dimension { id: dimY; title: "Y"; value: 300; visible: root.shape === 2 }
                                 Dimension { id: dimZ; title: "Z"; value: 200; visible: root.shape === 2 }
                             }
                             Rule { Layout.topMargin: 5; Layout.bottomMargin: 4 }
-                            Caption { text: "ВОЗДУШНЫЙ ПОТОК" }
+                            Caption { text: qsTr("AIRFLOW") }
                             Parameter {
                                 id: speed
                                 objectName: "speed"
                                 Layout.fillWidth: true
-                                title: "Скорость"
-                                suffix: "м/с"
+                                title: qsTr("Speed")
+                                suffix: qsTr("m/s")
                                 value: 12
                                 minimum: 0
                                 maximum: 70
@@ -308,7 +340,7 @@ ApplicationWindow {
                                 id: azimuth
                                 objectName: "azimuth"
                                 Layout.fillWidth: true
-                                title: "Азимут"
+                                title: qsTr("Azimuth")
                                 suffix: "°"
                                 value: 0
                                 minimum: -180
@@ -318,7 +350,7 @@ ApplicationWindow {
                             Parameter {
                                 id: elevation
                                 Layout.fillWidth: true
-                                title: "Угол подъёма"
+                                title: qsTr("Elevation")
                                 suffix: "°"
                                 value: 0
                                 minimum: -90
@@ -326,12 +358,12 @@ ApplicationWindow {
                                 onEdited: root.change()
                             }
                             Rule { Layout.topMargin: 4; Layout.bottomMargin: 3 }
-                            Caption { text: "РАЗРЕШЕНИЕ СЕТКИ" }
+                            Caption { text: qsTr("GRID RESOLUTION") }
                             RowLayout {
                                 Layout.fillWidth: true
                                 spacing: 6
                                 Repeater {
-                                    model: ["Быстро", "Средне", "Детально"]
+                                    model: [qsTr("Fast"), qsTr("Medium"), qsTr("Fine")]
                                     Action {
                                         required property string modelData
                                         required property int index
@@ -351,7 +383,7 @@ ApplicationWindow {
                                 text: {
                                     const n = root.resolutions[root.quality]
                                     return 8*n + " × " + 4*n + " × " + 4*n + "   ·   "
-                                        + (128*n*n*n).toLocaleString(Qt.locale("ru_RU"), "f", 0) + " узлов"
+                                        + qsTr("%1 nodes").arg((128*n*n*n).toLocaleString(root.locale, "f", 0))
                                 }
                                 color: "#8da2ba"
                                 font.pixelSize: 12
@@ -365,7 +397,8 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         implicitHeight: 45
                         filled: !view.running
-                        text: view.running ? "Остановить расчёт" : root.ready ? "Пересчитать" : "Рассчитать"
+                        text: view.running ? qsTr("Stop simulation")
+                                           : root.ready ? qsTr("Run again") : qsTr("Run simulation")
                         onClicked: {
                             if (view.running) view.cancel()
                             else root.run()
@@ -388,15 +421,15 @@ ApplicationWindow {
                         anchors.leftMargin: 21
                         anchors.rightMargin: 20
                         spacing: width < 700 ? 10 : 18
-                        Toggle { id: lines; text: "Линии тока"; objectName: "linesToggle" }
-                        Toggle { id: motion; text: "Анимация"; objectName: "motionToggle"; enabled: lines.checked }
-                        Toggle { id: spin; text: "Завихренность"; objectName: "spinToggle"; enabled: lines.checked }
-                        Toggle { id: grid; text: "Сетка" }
+                        Toggle { id: lines; text: qsTr("Streamlines"); objectName: "linesToggle" }
+                        Toggle { id: motion; text: qsTr("Animation"); objectName: "motionToggle"; enabled: lines.checked }
+                        Toggle { id: spin; text: qsTr("Vorticity"); objectName: "spinToggle"; enabled: lines.checked }
+                        Toggle { id: grid; text: qsTr("Grid") }
                         Item { Layout.fillWidth: true }
                         RowLayout {
                             spacing: 5
                             Repeater {
-                                model: ["3D", "Сбоку", "Сверху"]
+                                model: ["3D", qsTr("Side"), qsTr("Top")]
                                 Action {
                                     required property string modelData
                                     required property int index
@@ -410,7 +443,7 @@ ApplicationWindow {
                                     }
                                     ToolTip.visible: hovered
                                     ToolTip.delay: 600
-                                    ToolTip.text: "Вернуть вид " + modelData.toLowerCase()
+                                    ToolTip.text: qsTr("Reset to %1 view").arg(index === 0 ? modelData : modelData.toLowerCase())
                                 }
                             }
                         }
@@ -459,8 +492,9 @@ ApplicationWindow {
                             font.weight: Font.DemiBold
                         }
                         Label {
-                            text: speed.value.toFixed(1).replace(".", ",") + " м/с    ·    "
-                                + azimuth.value + "° азимут    ·    " + elevation.value + "° подъём"
+                            text: qsTr("%1 m/s    ·    %2° azimuth    ·    %3° elevation")
+                                .arg(speed.value.toLocaleString(root.locale, "f", 1))
+                                .arg(azimuth.value).arg(elevation.value)
                             color: "#a1b6ce"
                             font.pixelSize: 13
                         }
@@ -495,11 +529,12 @@ ApplicationWindow {
                         border.color: "#8f5149"
                         width: Math.min(parent.width - 90, 460)
                         height: failure.implicitHeight + 32
-                        Label {
+                        FlowError {
                             id: failure
+                            objectName: "flowError"
                             anchors.centerIn: parent
                             width: parent.width - 34
-                            text: view.error
+                            code: view.error
                             color: "#ffc4af"
                             wrapMode: Text.Wrap
                         }
@@ -519,7 +554,7 @@ ApplicationWindow {
                         anchors.margins: 23
                         spacing: 7
                         Label {
-                            text: "Завихренность  |ω| L / U"
+                            text: qsTr("Vorticity  |ω| L / U")
                             color: "#c3d2e4"
                             font.pixelSize: 12
                         }
@@ -538,11 +573,12 @@ ApplicationWindow {
                         Row {
                             spacing: 0
                             Repeater {
-                                model: ["0", "1", "2", "3,5+"]
+                                model: ["0", "1", "2", (3.5).toLocaleString(root.locale, "f", 1) + "+"]
                                 Label {
                                     required property string modelData
+                                    required property int index
                                     text: modelData
-                                    width: modelData === "3,5+" ? 30 : 57
+                                    width: index === 3 ? 30 : 57
                                     color: "#a5b8d0"
                                     font.pixelSize: 11
                                 }
@@ -553,7 +589,7 @@ ApplicationWindow {
                         anchors.right: parent.right
                         anchors.bottom: parent.bottom
                         anchors.margins: 23
-                        text: "ЛКМ · вращение       Колесо · масштаб"
+                        text: qsTr("Drag to rotate       Scroll to zoom")
                         padding: 5
                         background: Rectangle { color: "#bb0e1825"; radius: 6 }
                         color: "#9cb1c8"
@@ -588,41 +624,44 @@ ApplicationWindow {
                                 Layout.fillWidth: true
                                 Layout.preferredWidth: 245
                                 primary: true
-                                title: "Сила сопротивления"
+                                title: qsTr("Drag force")
                                 value: root.format(root.numbers.force, 2)
-                                unit: "Н"
+                                unit: qsTr("N")
                             }
                             Metric {
                                 Layout.fillWidth: true
                                 Layout.preferredWidth: 200
-                                title: "Коэффициент Cᴅ"
+                                title: qsTr("Drag coefficient Cᴅ")
                                 value: speed.value === 0 ? "—" : root.format(root.numbers.cd, 3)
                             }
                             Metric {
                                 Layout.fillWidth: true
                                 Layout.preferredWidth: 220
-                                title: "Площадь проекции"
+                                title: qsTr("Projected area")
                                 value: root.format(root.numbers.area, 4)
-                                unit: "м²"
+                                unit: qsTr("m²")
                             }
                             Metric {
                                 Layout.fillWidth: true
                                 Layout.preferredWidth: 215
-                                title: "Число Рейнольдса"
+                                title: qsTr("Reynolds number")
                                 value: root.format(root.numbers.re, 0)
                             }
                         }
                         Rule {}
                         RowLayout {
                             Label {
-                                text: "Оценочный расчёт  ·  LBM D3Q19  ·  ρ = 1,225 кг/м³"
+                                text: qsTr("Estimate  ·  LBM D3Q19  ·  ρ = %1 kg/m³")
+                                    .arg((1.225).toLocaleString(root.locale, "f", 3))
                                 color: "#8fa4bf"
                                 font.pixelSize: 12
                             }
                             Item { Layout.fillWidth: true }
                             Label {
                                 text: root.ready && speed.value > 0
-                                    ? root.numbers.steps + " шагов   ·   σ силы " + root.format(root.numbers.rms, 2) + " Н" : ""
+                                    ? qsTr("Steps %1   ·   Drag σ %2 N")
+                                        .arg(root.format(root.numbers.steps, 0))
+                                        .arg(root.format(root.numbers.rms, 2)) : ""
                                 color: "#8fa4bf"
                                 font.pixelSize: 12
                             }
@@ -642,14 +681,14 @@ ApplicationWindow {
         background: Rectangle { radius: 13; color: "#182535"; border.color: "#3f5166" }
         contentItem: ColumnLayout {
             spacing: 15
-            Label { text: "Как устроен расчёт"; color: "#edf6ff"; font.pixelSize: 21; font.bold: true }
+            Label { text: qsTr("How the simulation works"); color: "#edf6ff"; font.pixelSize: 21; font.bold: true }
             Repeater {
                 model: [
-                    "Ветер направлен вдоль +X при нулевых углах. Азимут поворачивает его к +Y, угол подъёма — к +Z. Вращение камеры не меняет расчёт.",
-                    "Для STL укажите наибольший габарит в миллиметрах. Модель должна быть замкнутой. Тонкие стенки и зазоры меньше шага сетки могут исчезнуть.",
-                    "Решатель LBM D3Q19 с моделью Смагоринского вычисляет поле скорости. Сила вдоль потока получена по обмену импульсом на границе и усреднена за последнюю треть расчёта. σ показывает её колебания.",
-                    "Светлые участки движутся по потоку с учётом местной скорости. Масштаб времени условный. Цвет показывает безразмерный модуль ротора скорости. Красные зоны возможны и при сильном сдвиге без замкнутого вихря.",
-                    "Это предварительная оценка. Сравните результаты на нескольких сетках. Модель не прошла инженерную валидацию и не учитывает сжимаемость воздуха."
+                    qsTr("At zero angles, air flows along +X. Azimuth rotates the flow toward +Y and elevation tilts it toward +Z. Rotating the camera does not affect the simulation."),
+                    qsTr("For STL files, enter the largest dimension in millimeters. The model must be closed. Walls and gaps smaller than a grid cell may disappear."),
+                    qsTr("The D3Q19 lattice Boltzmann solver uses the Smagorinsky model to compute the velocity field. Drag is calculated from momentum exchange at the boundary and averaged over the final third of the run. σ measures its fluctuations."),
+                    qsTr("Highlights follow the local airflow at a scaled playback speed. Color shows the dimensionless magnitude of vorticity. Strong shear can produce red regions even without a closed vortex."),
+                    qsTr("These results are preliminary. Compare several grid resolutions. The model has not been validated for engineering use and ignores air compressibility.")
                 ]
                 Label {
                     required property string modelData
@@ -660,7 +699,7 @@ ApplicationWindow {
                     font.pixelSize: 14
                 }
             }
-            Action { Layout.alignment: Qt.AlignRight; text: "Понятно"; filled: true; onClicked: info.close() }
+            Action { Layout.alignment: Qt.AlignRight; text: qsTr("Got it"); filled: true; onClicked: info.close() }
         }
     }
 }

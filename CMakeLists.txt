@@ -15,7 +15,7 @@ endif()
 list(PREPEND CMAKE_PREFIX_PATH "$ENV{QT6DIR}" "$ENV{VTK_DIR}" "$ENV{GTest_DIR}")
 option(BUILD_GUI "Build the Qt Quick interactive viewer" ON)
 if(BUILD_GUI)
-    find_package(Qt6 6.5 REQUIRED COMPONENTS Quick QuickControls2)
+    find_package(Qt6 6.5 REQUIRED COMPONENTS Quick QuickControls2 LinguistTools)
     set(viewer_modules GUISupportQtQuick InteractionStyle RenderingOpenGL2)
 endif()
 find_package(VTK 9.3 REQUIRED COMPONENTS
@@ -43,7 +43,12 @@ if(BUILD_GUI)
     target_link_libraries(AeroLab PRIVATE FlowUi)
     vtk_module_autoinit(TARGETS AeroLab MODULES ${VTK_LIBRARIES})
 
-    set(qml_files qml/Main.qml qml/Parameter.qml qml/ShapeButton.qml qml/Metric.qml)
+    set(qml_files qml/Main.qml qml/Parameter.qml qml/ShapeButton.qml qml/Metric.qml qml/FlowError.qml)
+    qt_add_translations(FlowUi
+        TS_FILES qml/translations/qml_ru.ts
+        SOURCES ${qml_files}
+        RESOURCE_PREFIX "/qml/i18n"
+        LUPDATE_OPTIONS -locations none -source-language en)
     qt_add_resources(AeroLab "interface" PREFIX "/" FILES ${qml_files})
 
     if(WIN32)
@@ -83,7 +88,9 @@ if(BUILD_TESTING)
         target_link_libraries(ViewerTests PRIVATE FlowUi GTest::gtest Qt6::Test)
         qt_add_resources(ViewerTests "viewer_test_ui" PREFIX "/" FILES ${qml_files})
         vtk_module_autoinit(TARGETS ViewerTests MODULES ${VTK_LIBRARIES})
-        add_test(NAME Viewer.Window COMMAND ViewerTests)
-        set_tests_properties(Viewer.Window PROPERTIES LABELS "gui" TIMEOUT 90)
+        foreach(test IN ITEMS Viewer.Window Viewer.Language)
+            add_test(NAME ${test} COMMAND ViewerTests --gtest_filter=${test})
+            set_tests_properties(${test} PROPERTIES LABELS "gui" TIMEOUT 90)
+        endforeach()
     endif()
 endif()

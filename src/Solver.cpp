@@ -174,7 +174,7 @@ Result solve(const Domain& d, double speed, std::stop_token stop, Progress repor
     d.validate();
     if (speed != 0 && !(speed >= 0.1 && speed <= 70))
     {
-        throw std::invalid_argument("Допустима скорость 0 или от 0,1 до 70 м/с.");
+        throw std::invalid_argument("SpeedOutOfRange");
     }
     if (stop.stop_requested())
     {
@@ -292,7 +292,7 @@ Result solve(const Domain& d, double speed, std::stop_token stop, Progress repor
         }
         if (invalid)
         {
-            throw std::runtime_error("Расчёт потерял устойчивость. Измените сетку или скорость.");
+            throw std::runtime_error("UnstableFlow");
         }
         current.swap(next);
 

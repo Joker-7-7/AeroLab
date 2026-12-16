@@ -127,11 +127,11 @@ Lines trace(const Domain& d, const std::vector<Vec3>& velocity, double speed)
     d.validate();
     if (velocity.size() != d.solid.size())
     {
-        throw std::invalid_argument("Размер поля не совпадает с сеткой.");
+        throw std::invalid_argument("FieldSizeMismatch");
     }
     if (!(speed >= 0 && speed <= 70))
     {
-        throw std::invalid_argument("Недопустимая скорость потока.");
+        throw std::invalid_argument("InvalidSpeed");
     }
     if (speed == 0)
     {

@@ -1,0 +1,302 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE TS>
+<TS version="2.1" language="ru" sourcelanguage="en">
+<context>
+    <name>FlowError</name>
+    <message>
+        <source>Select an STL file.</source>
+        <translation>Выберите STL-файл.</translation>
+    </message>
+    <message>
+        <source>Could not open the STL file, or the file is too short.</source>
+        <translation>Не удалось открыть STL или файл слишком короткий.</translation>
+    </message>
+    <message>
+        <source>Could not read the STL header.</source>
+        <translation>Не удалось прочитать заголовок STL.</translation>
+    </message>
+    <message>
+        <source>The binary STL file size does not match the triangle count.</source>
+        <translation>Размер бинарного STL не соответствует числу треугольников.</translation>
+    </message>
+    <message>
+        <source>Could not read a closed surface from the STL file.</source>
+        <translation>Не удалось прочитать замкнутую поверхность STL.</translation>
+    </message>
+    <message>
+        <source>The STL file contains invalid coordinates.</source>
+        <translation>STL содержит некорректные координаты.</translation>
+    </message>
+    <message>
+        <source>The STL has gaps or non-manifold edges. Use a closed model.</source>
+        <translation>В STL есть разрывы или неманифолдные рёбра. Нужна замкнутая модель.</translation>
+    </message>
+    <message>
+        <source>Unknown shape.</source>
+        <translation>Неизвестный тип объекта.</translation>
+    </message>
+    <message>
+        <source>Could not compute surface normals.</source>
+        <translation>Не удалось подготовить нормали поверхности.</translation>
+    </message>
+    <message>
+        <source>A triangular mesh is required.</source>
+        <translation>Ожидалась треугольная сетка.</translation>
+    </message>
+    <message>
+        <source>Invalid simulation domain.</source>
+        <translation>Некорректная расчётная область.</translation>
+    </message>
+    <message>
+        <source>The object touches the boundary of the simulation domain.</source>
+        <translation>Объект касается границы расчётной области.</translation>
+    </message>
+    <message>
+        <source>Check the dimensions, angles and grid resolution.</source>
+        <translation>Проверьте размеры, углы и разрешение сетки.</translation>
+    </message>
+    <message>
+        <source>The model must have a nonzero volume.</source>
+        <translation>Модель должна иметь ненулевой объём.</translation>
+    </message>
+    <message>
+        <source>The grid does not resolve the object. Increase the grid resolution or the thickness of the object.</source>
+        <translation>Объект не попал в сетку. Увеличьте разрешение или толщину.</translation>
+    </message>
+    <message>
+        <source>Set the speed to zero or between 0.1 and 70 m/s.</source>
+        <translation>Допустима скорость 0 или от 0,1 до 70 м/с.</translation>
+    </message>
+    <message>
+        <source>The simulation became unstable. Change the grid resolution or speed.</source>
+        <translation>Расчёт потерял устойчивость. Измените сетку или скорость.</translation>
+    </message>
+    <message>
+        <source>The velocity field size does not match the grid.</source>
+        <translation>Размер поля не совпадает с сеткой.</translation>
+    </message>
+    <message>
+        <source>Invalid flow speed.</source>
+        <translation>Недопустимая скорость потока.</translation>
+    </message>
+</context>
+<context>
+    <name>Main</name>
+    <message>
+        <source>Wind tunnel</source>
+        <translation>Аэродинамическая труба</translation>
+    </message>
+    <message>
+        <source>Sphere</source>
+        <translation>Сфера</translation>
+    </message>
+    <message>
+        <source>Cube</source>
+        <translation>Куб</translation>
+    </message>
+    <message>
+        <source>Box</source>
+        <translation>Брусок</translation>
+    </message>
+    <message>
+        <source>Rectangular box</source>
+        <translation>Параллелепипед</translation>
+    </message>
+    <message>
+        <source>Error</source>
+        <translation>Ошибка</translation>
+    </message>
+    <message>
+        <source>Running %1%</source>
+        <translation>Расчёт %1 %</translation>
+    </message>
+    <message>
+        <source>Ready</source>
+        <translation>Готово</translation>
+    </message>
+    <message>
+        <source>Stopped</source>
+        <translation>Остановлено</translation>
+    </message>
+    <message>
+        <source>Open a closed 3D model</source>
+        <translation>Загрузить замкнутую 3D-модель</translation>
+    </message>
+    <message>
+        <source>mm</source>
+        <translation>мм</translation>
+    </message>
+    <message>
+        <source>About the simulation</source>
+        <translation>О расчёте</translation>
+    </message>
+    <message>
+        <source>GEOMETRY</source>
+        <translation>ГЕОМЕТРИЯ</translation>
+    </message>
+    <message>
+        <source>Diameter</source>
+        <translation>Диаметр</translation>
+    </message>
+    <message>
+        <source>Edge length</source>
+        <translation>Ребро</translation>
+    </message>
+    <message>
+        <source>Largest dimension</source>
+        <translation>Наибольший габарит</translation>
+    </message>
+    <message>
+        <source>AIRFLOW</source>
+        <translation>ВОЗДУШНЫЙ ПОТОК</translation>
+    </message>
+    <message>
+        <source>Speed</source>
+        <translation>Скорость</translation>
+    </message>
+    <message>
+        <source>m/s</source>
+        <translation>м/с</translation>
+    </message>
+    <message>
+        <source>Azimuth</source>
+        <translation>Азимут</translation>
+    </message>
+    <message>
+        <source>Elevation</source>
+        <translation>Угол подъёма</translation>
+    </message>
+    <message>
+        <source>GRID RESOLUTION</source>
+        <translation>РАЗРЕШЕНИЕ СЕТКИ</translation>
+    </message>
+    <message>
+        <source>Fast</source>
+        <translation>Быстро</translation>
+    </message>
+    <message>
+        <source>Medium</source>
+        <translation>Средне</translation>
+    </message>
+    <message>
+        <source>Fine</source>
+        <translation>Детально</translation>
+    </message>
+    <message>
+        <source>%1 nodes</source>
+        <translation>%1 узлов</translation>
+    </message>
+    <message>
+        <source>Stop simulation</source>
+        <translation>Остановить расчёт</translation>
+    </message>
+    <message>
+        <source>Run again</source>
+        <translation>Пересчитать</translation>
+    </message>
+    <message>
+        <source>Run simulation</source>
+        <translation>Рассчитать</translation>
+    </message>
+    <message>
+        <source>Streamlines</source>
+        <translation>Линии тока</translation>
+    </message>
+    <message>
+        <source>Animation</source>
+        <translation>Анимация</translation>
+    </message>
+    <message>
+        <source>Vorticity</source>
+        <translation>Завихренность</translation>
+    </message>
+    <message>
+        <source>Grid</source>
+        <translation>Сетка</translation>
+    </message>
+    <message>
+        <source>Side</source>
+        <translation>Сбоку</translation>
+    </message>
+    <message>
+        <source>Top</source>
+        <translation>Сверху</translation>
+    </message>
+    <message>
+        <source>Reset to %1 view</source>
+        <translation>Вернуть вид %1</translation>
+    </message>
+    <message>
+        <source>%1 m/s    ·    %2° azimuth    ·    %3° elevation</source>
+        <translation>%1 м/с    ·    %2° азимут    ·    %3° подъём</translation>
+    </message>
+    <message>
+        <source>Vorticity  |ω| L / U</source>
+        <translation>Завихренность  |ω| L / U</translation>
+    </message>
+    <message>
+        <source>Drag to rotate       Scroll to zoom</source>
+        <translation>ЛКМ · вращение       Колесо · масштаб</translation>
+    </message>
+    <message>
+        <source>Drag force</source>
+        <translation>Сила сопротивления</translation>
+    </message>
+    <message>
+        <source>N</source>
+        <translation>Н</translation>
+    </message>
+    <message>
+        <source>Drag coefficient Cᴅ</source>
+        <translation>Коэффициент Cᴅ</translation>
+    </message>
+    <message>
+        <source>Projected area</source>
+        <translation>Площадь проекции</translation>
+    </message>
+    <message>
+        <source>m²</source>
+        <translation>м²</translation>
+    </message>
+    <message>
+        <source>Reynolds number</source>
+        <translation>Число Рейнольдса</translation>
+    </message>
+    <message>
+        <source>Estimate  ·  LBM D3Q19  ·  ρ = %1 kg/m³</source>
+        <translation>Оценочный расчёт  ·  LBM D3Q19  ·  ρ = %1 кг/м³</translation>
+    </message>
+    <message>
+        <source>Steps %1   ·   Drag σ %2 N</source>
+        <translation>Число шагов %1   ·   σ силы %2 Н</translation>
+    </message>
+    <message>
+        <source>How the simulation works</source>
+        <translation>Как устроен расчёт</translation>
+    </message>
+    <message>
+        <source>At zero angles, air flows along +X. Azimuth rotates the flow toward +Y and elevation tilts it toward +Z. Rotating the camera does not affect the simulation.</source>
+        <translation>Ветер направлен вдоль +X при нулевых углах. Азимут поворачивает его к +Y, угол подъёма — к +Z. Вращение камеры не меняет расчёт.</translation>
+    </message>
+    <message>
+        <source>For STL files, enter the largest dimension in millimeters. The model must be closed. Walls and gaps smaller than a grid cell may disappear.</source>
+        <translation>Для STL укажите наибольший габарит в миллиметрах. Модель должна быть замкнутой. Тонкие стенки и зазоры меньше шага сетки могут исчезнуть.</translation>
+    </message>
+    <message>
+        <source>The D3Q19 lattice Boltzmann solver uses the Smagorinsky model to compute the velocity field. Drag is calculated from momentum exchange at the boundary and averaged over the final third of the run. σ measures its fluctuations.</source>
+        <translation>Решатель LBM D3Q19 с моделью Смагоринского вычисляет поле скорости. Сила вдоль потока получена по обмену импульсом на границе и усреднена за последнюю треть расчёта. σ показывает её колебания.</translation>
+    </message>
+    <message>
+        <source>Highlights follow the local airflow at a scaled playback speed. Color shows the dimensionless magnitude of vorticity. Strong shear can produce red regions even without a closed vortex.</source>
+        <translation>Светлые участки движутся по потоку с учётом местной скорости. Масштаб времени условный. Цвет показывает безразмерный модуль ротора скорости. Красные зоны возможны и при сильном сдвиге без замкнутого вихря.</translation>
+    </message>
+    <message>
+        <source>These results are preliminary. Compare several grid resolutions. The model has not been validated for engineering use and ignores air compressibility.</source>
+        <translation>Это предварительная оценка. Сравните результаты на нескольких сетках. Модель не прошла инженерную валидацию и не учитывает сжимаемость воздуха.</translation>
+    </message>
+    <message>
+        <source>Got it</source>
+        <translation>Понятно</translation>
+    </message>
+</context>
+</TS>

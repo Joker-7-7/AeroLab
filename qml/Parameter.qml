@@ -10,6 +10,7 @@ ColumnLayout {
     required property real maximum
     required property real value
     property int decimals: 0
+    readonly property string formattedValue: value.toLocaleString(slider.locale, "f", decimals)
     signal edited()
     spacing: 4
 
@@ -22,9 +23,9 @@ ColumnLayout {
                 edited()
             }
         }
-        edit.text = value.toFixed(decimals).replace(".", ",")
+        edit.text = formattedValue
     }
-    onValueChanged: if (!edit.activeFocus) edit.text = value.toFixed(decimals).replace(".", ",")
+    onFormattedValueChanged: if (!edit.activeFocus) edit.text = formattedValue
 
     RowLayout {
         Layout.fillWidth: true
@@ -47,6 +48,7 @@ ColumnLayout {
                 spacing: 5
                 TextInput {
                     id: edit
+                    objectName: "parameterInput"
                     Layout.fillWidth: true
                     color: "#eef6ff"
                     selectionColor: "#26746f"
@@ -56,7 +58,7 @@ ColumnLayout {
                     selectByMouse: true
                     maximumLength: 8
                     clip: true
-                    text: control.value.toFixed(control.decimals).replace(".", ",")
+                    text: control.formattedValue
                     validator: RegularExpressionValidator { regularExpression: /-?[0-9]*[.,]?[0-9]*/ }
                     onEditingFinished: control.commit(text)
                     onAccepted: focus = false

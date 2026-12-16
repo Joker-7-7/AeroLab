@@ -42,7 +42,7 @@ vtkSmartPointer<vtkPolyData> readStl(const std::string& path)
 {
     if (path.empty())
     {
-        throw std::invalid_argument("Выберите STL-файл.");
+        throw std::invalid_argument("NoStlFile");
     }
 
     // vtkSTLReader uses the facet count from the binary header for preallocation.
@@ -51,13 +51,13 @@ vtkSmartPointer<vtkPolyData> readStl(const std::string& path)
     const auto bytes = input.tellg();
     if (!input || bytes < 84)
     {
-        throw std::runtime_error("Не удалось открыть STL или файл слишком короткий.");
+        throw std::runtime_error("StlOpenFailed");
     }
     input.seekg(0);
     std::array<unsigned char, 84> header{};
     if (!input.read(reinterpret_cast<char*>(header.data()), header.size()))
     {
-        throw std::runtime_error("Не удалось прочитать заголовок STL.");
+        throw std::runtime_error("StlHeaderUnreadable");
     }
     if (std::find(header.begin(), header.end(), 0) != header.end())
     {
@@ -65,7 +65,7 @@ vtkSmartPointer<vtkPolyData> readStl(const std::string& path)
             header[80] | (header[81] << 8) | (header[82] << 16) | (std::uint32_t(header[83]) << 24);
         if (count < 4 || 84LL + 50LL * count != static_cast<std::streamoff>(bytes))
         {
-            throw std::runtime_error("Размер бинарного STL не соответствует числу треугольников.");
+            throw std::runtime_error("StlSizeMismatch");
         }
     }
 
@@ -76,7 +76,7 @@ vtkSmartPointer<vtkPolyData> readStl(const std::string& path)
     auto* mesh = reader->GetOutput();
     if (reader->GetErrorCode() != vtkErrorCode::NoError || mesh->GetNumberOfPolys() < 4)
     {
-        throw std::runtime_error("Не удалось прочитать замкнутую поверхность STL.");
+        throw std::runtime_error("StlSurfaceUnreadable");
     }
 
     for (vtkIdType i = 0; i < mesh->GetNumberOfPoints(); ++i)
@@ -85,7 +85,7 @@ vtkSmartPointer<vtkPolyData> readStl(const std::string& path)
         mesh->GetPoint(i, p);
         if (!std::isfinite(p[0]) || !std::isfinite(p[1]) || !std::isfinite(p[2]))
         {
-            throw std::runtime_error("STL содержит некорректные координаты.");
+            throw std::runtime_error("StlInvalidCoordinates");
         }
     }
 
@@ -105,7 +105,7 @@ vtkSmartPointer<vtkPolyData> readStl(const std::string& path)
     edges->Update();
     if (edges->GetOutput()->GetNumberOfCells() != 0)
     {
-        throw std::runtime_error("В STL есть разрывы или неманифолдные рёбра. Нужна замкнутая модель.");
+        throw std::runtime_error("StlNotWatertight");
     }
     return mesh;
 }
@@ -136,7 +136,7 @@ vtkSmartPointer<vtkPolyData> makeMesh(const Settings& s)
     }
     else if (s.shape != Shape::Cube)
     {
-        throw std::invalid_argument("Неизвестный тип объекта.");
+        throw std::invalid_argument("UnknownShape");
     }
 
     vtkNew<vtkTriangleFilter> triangles;
@@ -158,7 +158,7 @@ std::shared_ptr<Surface> extractSurface(vtkPolyData* mesh, Frame frame)
     auto* vectors = data->GetPointData()->GetNormals();
     if (!vectors || data->GetNumberOfPoints() > std::numeric_limits<int>::max())
     {
-        throw std::runtime_error("Не удалось подготовить нормали поверхности.");
+        throw std::runtime_error("SurfaceNormalsFailed");
     }
 
     auto surface = std::make_shared<Surface>();
@@ -183,7 +183,7 @@ std::shared_ptr<Surface> extractSurface(vtkPolyData* mesh, Frame frame)
     {
         if (count != 3)
         {
-            throw std::runtime_error("Ожидалась треугольная сетка.");
+            throw std::runtime_error("NotTriangleMesh");
         }
         surface->triangles.push_back(
             {static_cast<int>(ids[0]), static_cast<int>(ids[1]), static_cast<int>(ids[2])});
@@ -198,7 +198,7 @@ void Domain::validate() const
         nz != 4 * resolution || solid.size() != static_cast<size_t>(nx * ny * nz) || !surface ||
         !(length >= 0.001 && length <= 100) || !(area > 0) || !std::isfinite(area))
     {
-        throw std::invalid_argument("Некорректная расчётная область.");
+        throw std::invalid_argument("InvalidDomain");
     }
 
     // Every solid node must have all 18 lattice neighbours inside the domain.
@@ -211,7 +211,7 @@ void Domain::validate() const
             if (row[0] || row[nx - 1] ||
                 (edge && std::any_of(row, row + nx, [](auto cell) { return cell != 0; })))
             {
-                throw std::invalid_argument("Объект касается границы расчётной области.");
+                throw std::invalid_argument("BoundaryContact");
             }
         }
     }
@@ -225,7 +225,7 @@ Domain prepare(const Settings& s)
         !(std::abs(s.azimuth) <= 180) || !(std::abs(s.elevation) <= 90) || s.resolution < 6 ||
         s.resolution > 24)
     {
-        throw std::invalid_argument("Проверьте размеры, углы и разрешение сетки.");
+        throw std::invalid_argument("InvalidSettings");
     }
 
     auto mesh = makeMesh(s);
@@ -235,7 +235,7 @@ Domain prepare(const Settings& s)
     const double span = std::max({bounds[1] - bounds[0], bounds[3] - bounds[2], bounds[5] - bounds[4]});
     if (!(span > 0) || bounds[0] == bounds[1] || bounds[2] == bounds[3] || bounds[4] == bounds[5])
     {
-        throw std::invalid_argument("Модель должна иметь ненулевой объём.");
+        throw std::invalid_argument("ZeroVolume");
     }
 
     auto* points = mesh->GetPoints();
@@ -298,7 +298,7 @@ Domain prepare(const Settings& s)
     }
     if (!projected)
     {
-        throw std::runtime_error("Объект не попал в сетку. Увеличьте разрешение или толщину.");
+        throw std::runtime_error("UnresolvedShape");
     }
     d.area = projected * (length * h) * (length * h);
     return d;

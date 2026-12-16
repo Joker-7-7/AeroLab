@@ -6,6 +6,8 @@
 #include <QQmlApplicationEngine>
 #include <QQuickStyle>
 #include <QQuickWindow>
+#include <QSettings>
+#include <QTemporaryDir>
 #include <QTest>
 
 namespace
@@ -62,6 +64,76 @@ void checkMotion(QQuickWindow* window, FlowView* view, bool expected)
     EXPECT_EQ(first != second, expected);
 }
 } // namespace
+
+TEST(Viewer, Language)
+{
+    const QUrl mainQml(QStringLiteral("qrc:/qml/Main.qml"));
+    {
+        QQmlApplicationEngine engine;
+        engine.load(mainQml);
+        ASSERT_FALSE(engine.rootObjects().isEmpty());
+        auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().front());
+        ASSERT_NE(window, nullptr);
+        ASSERT_TRUE(QTest::qWaitForWindowExposed(window, 10000));
+        auto* view = window->findChild<FlowView*>("flowView");
+        auto* english = findItem(window->contentItem(), "language_en");
+        auto* russian = findItem(window->contentItem(), "language_ru");
+        auto* speed = findItem(window->contentItem(), "speed");
+        ASSERT_TRUE(view && english && russian && speed);
+        auto* input = findItem(speed, "parameterInput");
+        ASSERT_NE(input, nullptr);
+        EXPECT_EQ(window->property("modelName").toString(), "Сфера");
+        EXPECT_EQ(input->property("text").toString(), "12,0");
+
+        // Accept either decimal separator, then reformat an already edited field.
+        ASSERT_TRUE(input->setProperty("text", "12.5"));
+        ASSERT_TRUE(QMetaObject::invokeMethod(input, "editingFinished"));
+        ASSERT_EQ(speed->property("value").toDouble(), 12.5);
+        EXPECT_EQ(input->property("text").toString(), "12,5");
+        ASSERT_TRUE(QTest::qWaitFor([&] { return view->running(); }, 5000));
+        click(window, english);
+        EXPECT_EQ(input->property("text").toString(), "12.5");
+        EXPECT_TRUE(window->property("status").toString().startsWith("Running"));
+        ASSERT_TRUE(QTest::qWaitFor([&] { return view->progress() == 100; }, 30000));
+        const auto result = view->result();
+        click(window, russian);
+        EXPECT_EQ(window->property("status").toString(), "Готово");
+        EXPECT_EQ(input->property("text").toString(), "12,5");
+        EXPECT_EQ(view->result(), result);
+        click(window, english);
+        EXPECT_EQ(window->title(), "AeroLab · Wind tunnel");
+        EXPECT_EQ(window->property("modelName").toString(), "Sphere");
+        EXPECT_EQ(window->property("status").toString(), "Ready");
+        EXPECT_EQ(input->property("text").toString(), "12.5");
+        EXPECT_FALSE(view->running());
+        EXPECT_EQ(view->result(), result);
+        checkMotion(window, view, true);
+        window->resize(1000, 680);
+        saveScreenshot(window, "english");
+
+        // An existing failure must be retranslated without running the solver again.
+        view->simulate(3, {}, 500, 300, 200, 12, 0, 0, 10);
+        ASSERT_TRUE(QTest::qWaitFor([&] { return !view->running(); }, 5000));
+        auto* failure = findItem(window->contentItem(), "flowError");
+        ASSERT_NE(failure, nullptr);
+        EXPECT_EQ(failure->property("text").toString(), "Select an STL file.");
+        click(window, russian);
+        EXPECT_EQ(failure->property("text").toString(), "Выберите STL-файл.");
+        EXPECT_EQ(input->property("text").toString(), "12,5");
+        click(window, english);
+        EXPECT_EQ(failure->property("text").toString(), "Select an STL file.");
+
+        auto* about = findItem(window->contentItem(), "aboutButton");
+        ASSERT_NE(about, nullptr);
+        click(window, about);
+        saveScreenshot(window, "english-help");
+    }
+
+    QQmlApplicationEngine reopened;
+    reopened.load(mainQml);
+    ASSERT_FALSE(reopened.rootObjects().isEmpty());
+    EXPECT_EQ(reopened.rootObjects().front()->property("modelName").toString(), "Sphere");
+}
 
 TEST(Viewer, Window)
 {
@@ -171,6 +243,14 @@ int main(int argc, char** argv)
 {
     QQuickVTKItem::setGraphicsApi();
     QGuiApplication app(argc, argv);
+    QTemporaryDir settings;
+    if (!settings.isValid())
+    {
+        return 1;
+    }
+    QCoreApplication::setOrganizationName("AeroLabTests");
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, settings.path());
     QQuickStyle::setStyle("Basic");
     qmlRegisterType<FlowView>("AeroLab", 1, 0, "FlowView");
     ::testing::InitGoogleTest(&argc, argv);

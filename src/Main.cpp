@@ -8,6 +8,7 @@ int main(int argc, char* argv[])
 {
     QQuickVTKItem::setGraphicsApi();
     QGuiApplication app(argc, argv);
+    QCoreApplication::setOrganizationName("AeroLab");
     QCoreApplication::setApplicationName("AeroLab");
     QQuickStyle::setStyle("Basic");
     qmlRegisterType<FlowView>("AeroLab", 1, 0, "FlowView");
