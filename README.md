@@ -18,6 +18,7 @@ Use **Русский** or **English** in the top bar to switch the interface lan
 6. Select **Pressure** to color streamlines by static pressure relative to the inlet. Blue indicates lower pressure and red indicates higher pressure. The range under the model name covers all fluid nodes on the final step. The color scale is symmetric about zero. Select **Vorticity** to switch back or click the active mode again for a single color. Switching colors reuses the current results.
 7. Select **Cₚ** to compare flows on a fixed, dimensionless color scale. Values below −1 and above +1 use the endpoint colors. The numerical range under the model name includes the full extrema. At zero speed Cₚ is undefined and the viewer shows a dash.
 8. Leave **Reference area** blank to use the current projected area for Cd, Cl and Cy. For comparisons across angles, enter a fixed area in m², such as the wing planform area. Editing this field updates all three displayed coefficients without running the solver again. The forces, L/D and reported projected area stay the same. Clear the field to restore automatic normalization.
+9. **Forces** shows the mean drag (red), lift (green) and side force (blue) on the model. **Total** independently shows their vector sum (yellow). The legend gives values in newtons. All arrows share one scale per run and start at the center of the bounding box for illustration. Their origin does not indicate the center of pressure. Zero forces have no arrow. If only one component is nonzero, **Total** turns its arrow yellow. Rotate the view to separate arrows that overlap in projection.
 
 ## Building and testing
 
@@ -35,7 +36,7 @@ cmake --install build --config Release --prefix "$PWD/build/AeroLab"
 
 You can omit `GTEST_SOURCE_DIR` if you have GoogleTest installed for the selected build configuration. The package on the test machine included only Debug libraries, so the Release build used GoogleTest sources. Set `-DBUILD_TESTING=OFF` to build without GoogleTest or Qt Test. Set `-DBUILD_GUI=OFF` to build the solver and its tests without the graphical interface. When OpenMP is available, the solver uses up to eight threads.
 
-The `Viewer.Window` and `Viewer.Language` tests require a graphical session. Pass `-LE gui` to CTest to skip them. Set `AEROLAB_SCREENSHOTS` to an existing directory to save screenshots from the GUI tests. The three `Resolution/SphereGrid` tests run full simulations and account for most of the test time.
+The `Viewer.Window`, `Viewer.Language` and `Scene.ForceVectors` tests require a graphical session. Pass `-LE gui` to CTest to skip them. Set `AEROLAB_SCREENSHOTS` to an existing directory to save screenshots from the GUI tests. The three `Resolution/SphereGrid` tests run full simulations and account for most of the test time.
 
 Building the interface requires Qt LinguistTools. The QML source strings are in English. After editing them, run `cmake --build build --config Release --target update_translations` to update the Russian catalog, then translate the new entries in [qml_ru.ts](qml/translations/qml_ru.ts). Qt compiles the catalog and embeds it in the application at build time.
 
@@ -43,7 +44,7 @@ Building the interface requires Qt LinguistTools. The QML source strings are in 
 
 [GitHub Actions](https://github.com/Joker-7-7/AeroLab/actions/workflows/ci.yml) builds Release x64 on pull requests, pushes to `main`, version tags and manual runs. The workflow uses MSVC 2022, Qt 6.10.3, VTK 9.5.2 and GoogleTest 1.17.0. The first run builds VTK from source. Subsequent runs reuse the cached installation while the Qt version, VTK revision and [module selection](.github/ci/vtk.cmake) stay the same.
 
-The workflow runs the core tests and both viewer tests. The viewer loads the installed Qt and VTK libraries and uses Mesa for software rendering in CI. Successful runs keep two artifacts for seven days.
+The workflow runs the core and GUI tests. The viewer loads the installed Qt and VTK libraries and uses Mesa for software rendering in CI. Successful runs keep two artifacts for seven days.
 
 - `AeroLab-windows-x64-portable.exe` extracts the application to a private temporary directory on each launch and removes it on normal exit. No installation or administrator privileges are required.
 - `AeroLab-windows-x64.zip` contains the same application and the sample model. Extract the entire folder and run `AeroLab.exe`. Keep the DLLs and plugins alongside it.

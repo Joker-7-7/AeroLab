@@ -10,6 +10,13 @@
 #include <QSettings>
 #include <QTemporaryDir>
 #include <QTest>
+#include <vtkActorCollection.h>
+#include <vtkCamera.h>
+#include <vtkMatrix4x4.h>
+#include <vtkRendererCollection.h>
+#include <vtkRenderWindow.h>
+
+#include <cmath>
 
 namespace
 {
@@ -48,6 +55,17 @@ void click(QQuickWindow* window, QQuickItem* item)
     QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, center.toPoint());
 }
 
+QImage modelImage(QQuickWindow* window, FlowView* view)
+{
+    QTest::qWait(150);
+    const auto image = window->grabWindow();
+    // Exclude the toggles and legend. Only the arrows should change over the stationary body.
+    const auto center = view->mapToScene(view->boundingRect().center()) * image.devicePixelRatio();
+    const auto radius = view->height() * 0.18 * image.devicePixelRatio();
+    return image.copy(
+        QRectF(center.x() - radius, center.y() - radius, 2 * radius, 2 * radius).toAlignedRect());
+}
+
 void checkMotion(QQuickWindow* window, FlowView* view, bool expected)
 {
     const auto frame = [=] {
@@ -65,6 +83,57 @@ void checkMotion(QQuickWindow* window, FlowView* view, bool expected)
     EXPECT_EQ(first != second, expected) << "Window visibility " << window->visibility();
 }
 } // namespace
+
+TEST(Scene, ForceVectors)
+{
+    vtkNew<vtkRenderWindow> window;
+    vtkNew<Scene> scene;
+    scene->initialize(window);
+    scene->camera(1, 1.6);
+    flow::Settings settings;
+    settings.shape = flow::Shape::Box;
+    settings.size = {0.5, 0.1, 0.1};
+    settings.azimuth = 90;
+    Snapshot state;
+    state.surface = flow::prepare(settings).surface;
+    state.force = {12, -4, -3};
+    Display options;
+    options.grid = options.lines = false;
+    options.resultant = true;
+    scene->show(state, options);
+
+    auto* overlay = vtkRenderer::SafeDownCast(window->GetRenderers()->GetItemAsObject(1));
+    ASSERT_TRUE(overlay && overlay->GetDraw());
+    auto* actors = overlay->GetActors();
+    ASSERT_EQ(actors->GetNumberOfItems(), 4);
+    actors->InitTraversal();
+    const auto tip = [&] {
+        auto* actor = actors->GetNextActor();
+        EXPECT_TRUE(actor->GetVisibility());
+        double point[] = {1, 0, 0, 1};
+        actor->GetMatrix()->MultiplyPoint(point, point);
+        return flow::Vec3{point[0], point[1], point[2]};
+    };
+    const auto drag = tip();
+    const double scale = drag.y / 12;
+    ASSERT_GT(scale, 0);
+    const auto check = [scale](flow::Vec3 actual, flow::Vec3 expected) {
+        EXPECT_NEAR(actual.x, scale * expected.x, 1e-10);
+        EXPECT_NEAR(actual.y, scale * expected.y, 1e-10);
+        EXPECT_NEAR(actual.z, scale * expected.z, 1e-10);
+    };
+    // At 90 degrees, the positive drag and side axes are +Y and -X.
+    check(drag, {0, 12, 0});
+    check(tip(), {0, 0, -3});
+    check(tip(), {4, 0, 0});
+    check(tip(), {4, 12, -3});
+    auto* camera = overlay->GetActiveCamera();
+    EXPECT_GT(camera->GetClippingRange()[1], camera->GetDistance() + drag.y);
+
+    state.force = {};
+    scene->show(state, options);
+    EXPECT_FALSE(overlay->GetDraw());
+}
 
 TEST(Viewer, Language)
 {
@@ -101,7 +170,9 @@ TEST(Viewer, Language)
         auto* cpRange = findItem(window->contentItem(), "cpRange");
         auto* area = findItem(window->contentItem(), "referenceArea");
         auto* lift = findItem(window->contentItem(), "liftMetric");
-        ASSERT_TRUE(range && cpRange && area && lift);
+        auto* vectors = findItem(window->contentItem(), "forcesToggle");
+        ASSERT_TRUE(range && cpRange && area && lift && vectors);
+        EXPECT_EQ(vectors->property("text").toString(), "Forces");
         EXPECT_EQ(lift->property("title").toString(), "Lift");
         ASSERT_TRUE(area->setProperty("text", "0,25"));
         ASSERT_TRUE(QMetaObject::invokeMethod(area, "editingFinished"));
@@ -111,6 +182,7 @@ TEST(Viewer, Language)
         click(window, russian);
         EXPECT_EQ(window->property("status").toString(), "Готово");
         EXPECT_EQ(lift->property("title").toString(), "Подъёмная сила");
+        EXPECT_EQ(vectors->property("text").toString(), "Силы");
         EXPECT_EQ(area->property("text").toString(), "0,25");
         EXPECT_DOUBLE_EQ(area->property("value").toDouble(), 0.25);
         EXPECT_TRUE(range->property("text").toString().startsWith("Статическое давление"));
@@ -183,6 +255,13 @@ TEST(Viewer, Window)
     auto* spin = findItem(window->contentItem(), "spinToggle");
     auto* pressure = findItem(window->contentItem(), "pressureToggle");
     auto* cp = findItem(window->contentItem(), "cpToggle");
+    auto* vectors = findItem(window->contentItem(), "forcesToggle");
+    auto* total = findItem(window->contentItem(), "resultantToggle");
+    auto* totalRow = findItem(window->contentItem(), "resultantRow");
+    ASSERT_TRUE(vectors && total && totalRow);
+    EXPECT_TRUE(vectors->property("checked").toBool());
+    EXPECT_FALSE(total->property("checked").toBool());
+    EXPECT_FALSE(totalRow->isVisible());
     auto* cpRange = findItem(window->contentItem(), "cpRange");
     auto* legend = findItem(window->contentItem(), "legendTitle");
     ASSERT_TRUE(box && run && lines && motion && spin && pressure && cp && cpRange && legend);
@@ -191,6 +270,14 @@ TEST(Viewer, Window)
     click(window, motion);
     checkMotion(window, view, false);
     const auto result = view->result();
+    EXPECT_EQ(result.value("resultant"), result.value("force"));
+    click(window, total);
+    saveScreenshot(window, "sphere-total");
+    const auto summedSphere = modelImage(window, view);
+    click(window, vectors);
+    EXPECT_EQ(modelImage(window, view), summedSphere);
+    click(window, vectors);
+    click(window, total);
     EXPECT_NEAR(result.value("cpMin").toDouble(), result.value("pressureMin").toDouble() / 88.2, 1e-10);
     EXPECT_NEAR(result.value("cpMax").toDouble(), result.value("pressureMax").toDouble() / 88.2, 1e-10);
     click(window, pressure);
@@ -255,6 +342,7 @@ TEST(Viewer, Window)
     EXPECT_GT(lift, 0);
     EXPECT_GT(sideForce, 0);
     EXPECT_NEAR(forces.value("liftToDrag").toDouble(), lift / drag, 1e-10);
+    EXPECT_NEAR(forces.value("resultant").toDouble(), std::hypot(drag, sideForce, lift), 1e-10);
 
     // A fixed reference area changes only the displayed coefficients.
     const auto originalCl = liftMetric->property("detail");
@@ -270,6 +358,27 @@ TEST(Viewer, Window)
     EXPECT_TRUE(liftMetric->property("detail").toString().endsWith(normalized(lift)));
     EXPECT_TRUE(sideMetric->property("detail").toString().endsWith(normalized(sideForce)));
     saveScreenshot(window, "forces");
+    click(window, lines);
+    const auto components = modelImage(window, view);
+    ASSERT_FALSE(components.isNull());
+    click(window, total);
+    EXPECT_TRUE(totalRow->isVisible());
+    EXPECT_EQ(totalRow->property("newtons"), forces.value("resultant"));
+    saveScreenshot(window, "force-vectors");
+    const auto combined = modelImage(window, view);
+    click(window, vectors);
+    const auto resultant = modelImage(window, view);
+    click(window, total);
+    const auto hidden = modelImage(window, view);
+    EXPECT_NE(components, hidden);
+    EXPECT_NE(resultant, hidden);
+    EXPECT_NE(combined, components);
+    EXPECT_NE(combined, resultant);
+    click(window, vectors);
+    EXPECT_EQ(modelImage(window, view), components);
+    click(window, lines);
+    EXPECT_EQ(view->result(), forces);
+    EXPECT_EQ(view->progress(), 100);
     ASSERT_TRUE(referenceArea->setProperty("text", ""));
     ASSERT_TRUE(QMetaObject::invokeMethod(referenceArea, "editingFinished"));
     EXPECT_EQ(liftMetric->property("detail"), originalCl);
@@ -311,6 +420,11 @@ TEST(Viewer, Window)
     EXPECT_EQ(view->result().value("force").toDouble(), 0);
     EXPECT_EQ(view->result().value("lift").toDouble(), 0);
     EXPECT_EQ(view->result().value("sideForce").toDouble(), 0);
+    EXPECT_EQ(view->result().value("resultant").toDouble(), 0);
+    const auto still = modelImage(window, view);
+    click(window, total);
+    click(window, vectors);
+    EXPECT_EQ(modelImage(window, view), still);
     EXPECT_FALSE(view->result().contains("cl"));
     EXPECT_FALSE(view->result().contains("cy"));
     EXPECT_FALSE(view->result().contains("liftToDrag"));
@@ -332,6 +446,7 @@ TEST(Viewer, Window)
     ASSERT_TRUE(QTest::qWaitFor([&] { return !view->running(); }, 5000));
     EXPECT_FALSE(view->error().isEmpty());
     EXPECT_TRUE(view->result().isEmpty());
+    EXPECT_FALSE(totalRow->isVisible());
     EXPECT_TRUE(warnings.empty()) << warnings.join("\n").toStdString();
 
     // Exercise destruction with an active job.

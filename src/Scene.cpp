@@ -1,8 +1,11 @@
 #include "Scene.hpp"
 
+#include <vtkArrowSource.h>
+#include <vtkBoundingBox.h>
 #include <vtkCamera.h>
 #include <vtkCellArray.h>
 #include <vtkColorTransferFunction.h>
+#include <vtkCommand.h>
 #include <vtkDataObject.h>
 #include <vtkFloatArray.h>
 #include <vtkLight.h>
@@ -197,6 +200,37 @@ void makeArrows(vtkActor* actor, const flow::Frame& frame)
     actor->GetProperty()->LightingOff();
     actor->PickableOff();
 }
+
+void makeForceArrow(vtkActor* actor, flow::Vec3 force, double total, flow::Vec3 color, double width = 1)
+{
+    // The model's longest dimension is one. Keep the same length scale for all four arrows.
+    const double length = 1.35 * (std::hypot(force.x, force.y, force.z) / total);
+    if (length == 0)
+    {
+        actor->SetMapper(nullptr);
+        return;
+    }
+
+    vtkNew<vtkArrowSource> arrow;
+    arrow->SetShaftResolution(20);
+    arrow->SetTipResolution(24);
+    arrow->SetShaftRadius(width * std::min(0.022, 0.07 * length));
+    arrow->SetTipRadius(width * std::min(0.07, 0.21 * length));
+    arrow->SetTipLength(std::min(0.38, 0.18 / length));
+    vtkNew<vtkPolyDataMapper> mapper;
+    mapper->SetInputConnection(arrow->GetOutputPort());
+    actor->SetMapper(mapper);
+
+    // vtkArrowSource points along +X from the origin, the model's bounding-box center.
+    constexpr double degrees = 180.0 / std::numbers::pi;
+    actor->SetScale(length, 1, 1);
+    actor->SetOrientation(0, -degrees * std::atan2(force.z, std::hypot(force.x, force.y)),
+                          degrees * std::atan2(force.y, force.x));
+    actor->GetProperty()->SetColor(color.x, color.y, color.z);
+    actor->GetProperty()->SetAmbient(0.78);
+    actor->GetProperty()->SetDiffuse(0.22);
+    actor->PickableOff();
+}
 } // namespace
 
 void Scene::initialize(vtkRenderWindow* window)
@@ -231,6 +265,33 @@ void Scene::initialize(vtkRenderWindow* window)
     renderer_->AddActor(body_);
     renderer_->AddActor(lines_);
     renderer_->AddActor(arrows_);
+
+    // Share camera motion but clear the depth buffer so the body cannot hide short vectors.
+    window->SetNumberOfLayers(2);
+    forceRenderer_->SetLayer(1);
+    forceRenderer_->SetActiveCamera(renderer_->GetActiveCamera());
+    forceRenderer_->InteractiveOff();
+    window->AddRenderer(forceRenderer_);
+    forceRenderer_->AddActor(drag_);
+    forceRenderer_->AddActor(lift_);
+    forceRenderer_->AddActor(side_);
+    forceRenderer_->AddActor(resultant_);
+    renderer_->AddObserver(vtkCommand::ResetCameraClippingRangeEvent, this, &Scene::includeForceBounds);
+}
+
+void Scene::includeForceBounds()
+{
+    if (!forceRenderer_->GetDraw())
+    {
+        return;
+    }
+    // The interactor fits depth to the main layer after every rotation. Include the arrows
+    // even when the streamlines and grid are hidden. The explicit bounds overload emits no event.
+    vtkBoundingBox bounds(renderer_->ComputeVisiblePropBounds());
+    bounds.AddBounds(forceRenderer_->ComputeVisiblePropBounds());
+    double combined[6];
+    bounds.GetBounds(combined);
+    renderer_->ResetCameraClippingRange(combined);
 }
 
 void Scene::show(const Snapshot& s, Display options)
@@ -244,9 +305,17 @@ void Scene::show(const Snapshot& s, Display options)
     {
         makeLines(lines_, *s.lines);
     }
+    const double total = s.forceMagnitude();
+    if (s.surface && total > 0 && std::isfinite(total))
+    {
+        const auto& frame = s.surface->frame;
+        makeForceArrow(drag_, frame.axial * s.force.x, total, {1, 0.32, 0.29});
+        makeForceArrow(lift_, frame.up * s.force.z, total, {0.15, 0.90, 0.46});
+        makeForceArrow(side_, frame.lateral * s.force.y, total, {0.20, 0.51, 1});
+        makeForceArrow(resultant_, frame.toWorld(s.force), total, {1, 0.83, 0.26}, 1.25);
+    }
     snapshot_ = s;
     setDisplay(options);
-    renderer_->ResetCameraClippingRange();
 }
 
 void Scene::setDisplay(Display options)
@@ -275,6 +344,18 @@ void Scene::setDisplay(Display options)
     }
     arrows_->SetVisibility(options.lines && snapshot_.flowing);
     grid_->SetVisibility(options.grid);
+    const double total = snapshot_.forceMagnitude();
+    forceRenderer_->SetDraw(snapshot_.surface && total > 0 && std::isfinite(total) &&
+                            (options.forces || options.resultant));
+    // Let the resultant replace a coincident component to avoid coplanar arrow caps.
+    const auto visible = [options, total](double component) {
+        return options.forces && component != 0 && (!options.resultant || std::abs(component) < total);
+    };
+    drag_->SetVisibility(visible(snapshot_.force.x));
+    lift_->SetVisibility(visible(snapshot_.force.z));
+    side_->SetVisibility(visible(snapshot_.force.y));
+    resultant_->SetVisibility(options.resultant);
+    renderer_->ResetCameraClippingRange();
 }
 
 void Scene::setFlowPhase(double phase)

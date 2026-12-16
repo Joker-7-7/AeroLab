@@ -38,7 +38,8 @@ class FlowView : public QQuickVTKItem
     Q_INVOKABLE void simulate(int shape, const QUrl& file, double xMm, double yMm, double zMm, double speed,
                               double azimuth, double elevation, int resolution);
     Q_INVOKABLE void cancel();
-    Q_INVOKABLE void setDisplay(bool lines, LineColor color, bool grid, bool animated = true);
+    Q_INVOKABLE void setDisplay(bool lines, LineColor color, bool grid, bool animated = true,
+                                bool forces = true, bool resultant = false);
     Q_INVOKABLE void advanceFlow(double seconds);
     Q_INVOKABLE void camera(int view);
 

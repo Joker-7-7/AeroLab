@@ -48,9 +48,9 @@ void FlowView::camera(int view)
     });
 }
 
-void FlowView::setDisplay(bool lines, LineColor color, bool grid, bool animated)
+void FlowView::setDisplay(bool lines, LineColor color, bool grid, bool animated, bool forces, bool resultant)
 {
-    display_ = {lines, color == Vorticity, grid, animated};
+    display_ = {lines, color == Vorticity, grid, animated, forces, resultant};
     if (color == Pressure)
     {
         display_.pressure = Display::PressureScale::Range;
@@ -172,11 +172,13 @@ void FlowView::calculate(const flow::Settings& settings, std::stop_token stop)
                 pMax = std::max(pMax, r.pressure[i]);
             }
         }
-        Snapshot state{d.surface, makeLines(r.velocity, r.pressure), settings.speed > 0,
-                       std::max(std::abs(pMin), std::abs(pMax)), r.dynamicPressure};
+        Snapshot state{d.surface,          makeLines(r.velocity, r.pressure),
+                       settings.speed > 0, std::max(std::abs(pMin), std::abs(pMax)),
+                       r.dynamicPressure,  {r.drag, r.sideForce, r.lift}};
         QVariantMap values{{"force", r.drag},
                            {"lift", r.lift},
                            {"sideForce", r.sideForce},
+                           {"resultant", state.forceMagnitude()},
                            {"cd", r.coefficient},
                            {"pressureMin", pMin},
                            {"pressureMax", pMax},

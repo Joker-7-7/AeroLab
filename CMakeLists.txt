@@ -36,7 +36,8 @@ if(BUILD_GUI)
     add_library(FlowUi STATIC src/FlowView.hpp src/FlowView.cpp src/Scene.hpp src/Scene.cpp)
     set_target_properties(FlowUi PROPERTIES AUTOMOC ON)
     target_link_libraries(FlowUi PUBLIC FlowCore Qt6::Quick Qt6::QuickControls2
-        VTK::GUISupportQtQuick VTK::InteractionStyle VTK::RenderingOpenGL2)
+        VTK::GUISupportQtQuick VTK::InteractionStyle VTK::RenderingOpenGL2
+        PRIVATE VTK::FiltersSources)
     vtk_module_autoinit(TARGETS FlowUi MODULES ${VTK_LIBRARIES})
 
     qt_add_executable(AeroLab WIN32 src/Main.cpp)
@@ -93,7 +94,7 @@ if(BUILD_TESTING)
         target_link_libraries(ViewerTests PRIVATE FlowUi GTest::gtest Qt6::Test)
         qt_add_resources(ViewerTests "viewer_test_ui" PREFIX "/" FILES ${qml_files})
         vtk_module_autoinit(TARGETS ViewerTests MODULES ${VTK_LIBRARIES})
-        foreach(test IN ITEMS Viewer.Window Viewer.Language)
+        foreach(test IN ITEMS Viewer.Window Viewer.Language Scene.ForceVectors)
             add_test(NAME ${test} COMMAND ViewerTests --gtest_filter=${test})
             set_tests_properties(${test} PROPERTIES LABELS "gui" TIMEOUT 90)
         endforeach()

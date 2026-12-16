@@ -80,7 +80,8 @@ ApplicationWindow {
         run()
     }
     function display() {
-        view.setDisplay(lines.checked, lineColor, grid.checked, motion.checked)
+        view.setDisplay(lines.checked, lineColor, grid.checked, motion.checked,
+                        forces.checked, resultant.checked)
     }
 
     Component.onCompleted: {
@@ -173,6 +174,25 @@ ApplicationWindow {
             }
         }
         opacity: enabled ? 1 : 0.48
+    }
+    component ForceRow: RowLayout {
+        required property color tint
+        required property string title
+        required property var newtons
+        spacing: 7
+        Rectangle { implicitWidth: 9; implicitHeight: 9; radius: 5; color: parent.tint }
+        Label {
+            Layout.fillWidth: true
+            text: parent.title
+            font.pixelSize: 13
+            color: "#c3d2e4"
+        }
+        Label {
+            text: root.format(parent.newtons, 2) + " " + qsTr("N")
+            font.pixelSize: 13
+            font.weight: Font.DemiBold
+            color: "#edf5ff"
+        }
     }
     component Dimension: ColumnLayout {
         id: dimension
@@ -573,13 +593,37 @@ ApplicationWindow {
                         anchors.top: parent.top
                         anchors.margins: 23
                         spacing: 4
-                        Label {
-                            text: root.modelName
-                            width: Math.min(implicitWidth, 450, view.width - 210)
-                            elide: Text.ElideMiddle
-                            color: "#edf5ff"
-                            font.pixelSize: 20
-                            font.weight: Font.DemiBold
+                        Row {
+                            spacing: 12
+                            Label {
+                                text: root.modelName
+                                width: Math.min(implicitWidth, 450, view.width - forceLegend.width - statusBadge.width - 86)
+                                elide: Text.ElideMiddle
+                                color: "#edf5ff"
+                                font.pixelSize: 20
+                                font.weight: Font.DemiBold
+                            }
+                            Rectangle {
+                                id: statusBadge
+                                anchors.verticalCenter: parent.verticalCenter
+                                color: "#b00f1a28"
+                                height: 26
+                                radius: 13
+                                width: statusLine.implicitWidth + 20
+                                Row {
+                                    id: statusLine
+                                    anchors.centerIn: parent
+                                    spacing: 8
+                                    Rectangle {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        width: 7
+                                        height: 7
+                                        radius: 4
+                                        color: view.error ? "#ff8669" : root.ready ? "#5cdec2" : "#fac674"
+                                    }
+                                    Label { text: root.status; font.pixelSize: 13; color: "#cfdceb" }
+                                }
+                            }
                         }
                         Label {
                             text: qsTr("%1 m/s    ·    %2° azimuth    ·    %3° elevation")
@@ -606,25 +650,63 @@ ApplicationWindow {
                         }
                     }
                     Rectangle {
+                        anchors.fill: forceLegend
+                        anchors.margins: -9
+                        color: "#e6121f2e"
+                        radius: 7
+                    }
+                    ColumnLayout {
+                        id: forceLegend
                         anchors.top: parent.top
                         anchors.right: parent.right
-                        anchors.margins: 21
-                        color: "#b00f1a28"
-                        height: 32
-                        radius: 16
-                        width: statusLine.implicitWidth + 26
-                        Row {
-                            id: statusLine
-                            anchors.centerIn: parent
-                            spacing: 8
-                            Rectangle {
-                                anchors.verticalCenter: parent.verticalCenter
-                                width: 7
-                                height: 7
-                                radius: 4
-                                color: view.error ? "#ff8669" : root.ready ? "#5cdec2" : "#fac674"
+                        anchors.margins: 23
+                        width: Math.max(184, implicitWidth)
+                        spacing: 4
+                        RowLayout {
+                            spacing: 12
+                            Toggle {
+                                id: forces
+                                objectName: "forcesToggle"
+                                text: qsTr("Forces")
+                                ToolTip.visible: hovered
+                                ToolTip.delay: 600
+                                ToolTip.text: qsTr("Arrows start at the center of the model's bounding box and share one scale per simulation.")
                             }
-                            Label { text: root.status; font.pixelSize: 13; color: "#cfdceb" }
+                            Item { Layout.fillWidth: true }
+                            Toggle {
+                                id: resultant
+                                objectName: "resultantToggle"
+                                text: qsTr("Total")
+                                checked: false
+                                ToolTip.visible: hovered
+                                ToolTip.delay: 600
+                                ToolTip.text: qsTr("Show the vector sum of drag, lift and side force.")
+                            }
+                        }
+                        ForceRow {
+                            visible: root.ready && forces.checked
+                            tint: "#ff524a"
+                            title: qsTr("Drag")
+                            newtons: root.numbers.force
+                        }
+                        ForceRow {
+                            visible: root.ready && forces.checked
+                            tint: "#26e675"
+                            title: qsTr("Lift")
+                            newtons: root.numbers.lift
+                        }
+                        ForceRow {
+                            visible: root.ready && forces.checked
+                            tint: "#3382ff"
+                            title: qsTr("Side force")
+                            newtons: root.numbers.sideForce
+                        }
+                        ForceRow {
+                            objectName: "resultantRow"
+                            visible: root.ready && resultant.checked
+                            tint: "#ffd442"
+                            title: qsTr("Resultant")
+                            newtons: root.numbers.resultant
                         }
                     }
                     Rectangle {

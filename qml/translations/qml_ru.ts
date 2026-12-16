@@ -259,6 +259,30 @@
         <translation>Коэффициент давления  Cₚ   %1</translation>
     </message>
     <message>
+        <source>Forces</source>
+        <translation>Силы</translation>
+    </message>
+    <message>
+        <source>Arrows start at the center of the model&apos;s bounding box and share one scale per simulation.</source>
+        <translation>Стрелки выходят из центра габаритного параллелепипеда модели. Масштаб общий для всех сил в текущем расчёте.</translation>
+    </message>
+    <message>
+        <source>Total</source>
+        <translation>Сумма</translation>
+    </message>
+    <message>
+        <source>Show the vector sum of drag, lift and side force.</source>
+        <translation>Показать векторную сумму силы сопротивления, подъёмной и боковой сил.</translation>
+    </message>
+    <message>
+        <source>Drag</source>
+        <translation>Сопротивление</translation>
+    </message>
+    <message>
+        <source>Resultant</source>
+        <translation>Результирующая</translation>
+    </message>
+    <message>
         <source>Pressure coefficient  Cₚ</source>
         <translation>Коэффициент давления  Cₚ</translation>
     </message>
