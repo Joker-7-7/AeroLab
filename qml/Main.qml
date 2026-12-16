@@ -58,6 +58,12 @@ ApplicationWindow {
         const high = format(maximum, digits)
         return low === high ? low : low + " … " + high
     }
+    function formatCoefficient(value) {
+        if (!ready || value === undefined || numbers.steps === 0) return "—"
+        // The solver normalizes all three forces by the projected area.
+        const scale = referenceArea.value > 0 ? numbers.area / referenceArea.value : 1
+        return format(value * scale, 3)
+    }
     function run() {
         delay.stop()
         view.simulate(shape, stl, dimX.value, dimY.value, dimZ.value,
@@ -293,7 +299,7 @@ ApplicationWindow {
                         ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
                         ColumnLayout {
                             width: scroller.availableWidth
-                            spacing: 14
+                            spacing: 12
                             Caption { text: qsTr("GEOMETRY") }
                             RowLayout {
                                 Layout.fillWidth: true
@@ -339,6 +345,46 @@ ApplicationWindow {
                                 Dimension { id: dimY; title: "Y"; value: 300; visible: root.shape === 2 }
                                 Dimension { id: dimZ; title: "Z"; value: 200; visible: root.shape === 2 }
                             }
+                            RowLayout {
+                                Layout.fillWidth: true
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: qsTr("Reference area")
+                                    color: "#afbed1"
+                                    font.pixelSize: 13
+                                }
+                                TextField {
+                                    id: referenceArea
+                                    objectName: "referenceArea"
+                                    property real value: 0
+                                    readonly property string decimalPoint: root.locale.decimalPoint
+                                    Layout.preferredWidth: 120
+                                    implicitHeight: 32
+                                    horizontalAlignment: TextInput.AlignRight
+                                    selectByMouse: true
+                                    maximumLength: 16
+                                    color: "#e5eef7"
+                                    placeholderText: qsTr("Auto")
+                                    placeholderTextColor: "#94abc5"
+                                    validator: RegularExpressionValidator { regularExpression: /[0-9]*[.,]?[0-9]*/ }
+                                    background: Rectangle {
+                                        color: "#0e1723"
+                                        radius: 6
+                                        border.color: referenceArea.activeFocus ? "#59dece" : "#344358"
+                                    }
+                                    onEditingFinished: {
+                                        const area = Number(text.replace(",", "."))
+                                        value = area > 0 && Number.isFinite(area) ? area : 0
+                                        text = value ? text.replace(/[.,]/, decimalPoint) : ""
+                                    }
+                                    onAccepted: focus = false
+                                    onDecimalPointChanged: text = text.replace(/[.,]/, decimalPoint)
+                                    ToolTip.visible: hovered
+                                    ToolTip.delay: 500
+                                    ToolTip.text: qsTr("Leave blank to use the projected area for Cd, Cl and Cy.")
+                                }
+                                Label { text: qsTr("m²"); color: "#97a9be"; font.pixelSize: 13 }
+                            }
                             Rule { Layout.topMargin: 5; Layout.bottomMargin: 4 }
                             Caption { text: qsTr("AIRFLOW") }
                             Parameter {
@@ -366,6 +412,7 @@ ApplicationWindow {
                             }
                             Parameter {
                                 id: elevation
+                                objectName: "elevation"
                                 Layout.fillWidth: true
                                 title: qsTr("Elevation")
                                 suffix: "°"
@@ -687,7 +734,7 @@ ApplicationWindow {
                 Rule {}
                 Rectangle {
                     Layout.fillWidth: true
-                    implicitHeight: 132
+                    implicitHeight: 154
                     color: "#111c2a"
                     ColumnLayout {
                         anchors.fill: parent
@@ -700,44 +747,68 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             spacing: 15
                             Metric {
+                                objectName: "dragMetric"
                                 Layout.fillWidth: true
-                                Layout.preferredWidth: 245
+                                Layout.preferredWidth: 1
                                 primary: true
                                 title: qsTr("Drag force")
                                 value: root.format(root.numbers.force, 2)
                                 unit: qsTr("N")
+                                detail: "Cd   " + root.formatCoefficient(root.numbers.cd)
                             }
                             Metric {
+                                objectName: "liftMetric"
                                 Layout.fillWidth: true
-                                Layout.preferredWidth: 200
-                                title: qsTr("Drag coefficient Cᴅ")
-                                value: speed.value === 0 ? "—" : root.format(root.numbers.cd, 3)
+                                Layout.preferredWidth: 1
+                                title: qsTr("Lift")
+                                value: root.format(root.numbers.lift, 2)
+                                unit: qsTr("N")
+                                detail: "Cl   " + root.formatCoefficient(root.numbers.cl)
                             }
                             Metric {
+                                objectName: "sideMetric"
                                 Layout.fillWidth: true
-                                Layout.preferredWidth: 220
-                                title: qsTr("Projected area")
-                                value: root.format(root.numbers.area, 4)
-                                unit: qsTr("m²")
+                                Layout.preferredWidth: 1
+                                title: qsTr("Side force")
+                                value: root.format(root.numbers.sideForce, 2)
+                                unit: qsTr("N")
+                                detail: "Cy   " + root.formatCoefficient(root.numbers.cy)
                             }
                             Metric {
+                                objectName: "ratioMetric"
                                 Layout.fillWidth: true
-                                Layout.preferredWidth: 215
-                                title: qsTr("Reynolds number")
-                                value: root.format(root.numbers.re, 0)
+                                Layout.preferredWidth: 1
+                                title: qsTr("Lift-to-drag ratio")
+                                value: root.format(root.numbers.liftToDrag, 3)
+                                detail: "L/D = Cl / Cd"
                             }
                         }
                         Rule {}
                         RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 15
                             Label {
+                                id: estimate
+                                visible: parent.width >= 900
                                 text: qsTr("Estimate  ·  LBM D3Q19  ·  ρ = %1 kg/m³")
                                     .arg((1.225).toLocaleString(root.locale, "f", 3))
                                 color: "#8fa4bf"
                                 font.pixelSize: 12
                             }
+                            Item { Layout.fillWidth: true; visible: estimate.visible }
+                            Label {
+                                text: qsTr("Projected area") + "  " + root.format(root.numbers.area, 4) + " " + qsTr("m²")
+                                color: "#8fa4bf"
+                                font.pixelSize: 12
+                            }
+                            Label {
+                                text: (estimate.visible ? qsTr("Reynolds number") : "Re") + "  " + root.format(root.numbers.re, 0)
+                                color: "#8fa4bf"
+                                font.pixelSize: 12
+                            }
                             Item { Layout.fillWidth: true }
                             Label {
-                                text: root.ready && speed.value > 0
+                                text: root.ready && root.numbers.steps > 0
                                     ? qsTr("Steps %1   ·   Drag σ %2 N")
                                         .arg(root.format(root.numbers.steps, 0))
                                         .arg(root.format(root.numbers.rms, 2)) : ""
@@ -765,7 +836,8 @@ ApplicationWindow {
                 model: [
                     qsTr("At zero angles, air flows along +X. Azimuth rotates the flow toward +Y and elevation tilts it toward +Z. Rotating the camera does not affect the simulation."),
                     qsTr("For STL files, enter the largest dimension in millimeters. The model must be closed. Walls and gaps smaller than a grid cell may disappear."),
-                    qsTr("The D3Q19 lattice Boltzmann solver uses the Smagorinsky model to compute the velocity field. Drag is calculated from momentum exchange at the boundary and averaged over the final third of the run. σ measures its fluctuations."),
+                    qsTr("The D3Q19 solver averages forces over the final third of the run. At zero angles, drag acts along +X, side force along +Y and lift along +Z. These axes rotate with the flow. σ measures drag fluctuations."),
+                    qsTr("Cd, Cl and Cy use the projected area by default. Enter a fixed reference area to compare angles. L/D is the signed ratio of mean lift to mean drag."),
                     qsTr("Highlights follow the local airflow at a scaled speed. Vorticity also shows strong shear. Pressure shows the final static pressure relative to the inlet. Blue means lower pressure and red means higher pressure."),
                     qsTr("Cₚ = (p − p∞) / (½ρU²), where U is the inlet speed. Colors span −1 to +1. The range under the model name includes all values. Cₚ is undefined at zero speed."),
                     qsTr("These results are preliminary. Compare several grid resolutions. The model has not been validated for engineering use and ignores air compressibility.")

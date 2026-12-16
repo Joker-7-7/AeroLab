@@ -86,14 +86,21 @@ using Lines = std::vector<std::vector<Sample>>;
 
 struct Result
 {
-    double drag = 0; // N, along incoming velocity
-    double coefficient = 0;
+    double drag = 0;        // N, along incoming velocity
+    double coefficient = 0; // Cd, based on the projected area
     double reynolds = 0;
-    double fluctuation = 0; // RMS of force about the mean in N
+    double fluctuation = 0; // RMS of drag about the mean in N
     int steps = 0;
     std::vector<Vec3> velocity;   // in the flow frame, m/s
     std::vector<double> pressure; // final p - p_inlet in Pa. Ignore solid nodes (stored as zero).
     double dynamicPressure = 0;   // free-stream dynamic pressure, Pa
+
+    double lift = 0;      // N, along Frame::up
+    double sideForce = 0; // N, along Frame::lateral
+    // Cl and Cy use the same projected area as Cd and are undefined without flow.
+    std::optional<double> liftCoefficient;
+    std::optional<double> sideCoefficient;
+    std::optional<double> liftToDrag; // ratio of mean forces, undefined at zero drag
 
     // Applies to both grid nodes and interpolated gauge pressures on streamlines.
     std::optional<double> pressureCoefficient(double gaugePressure) const

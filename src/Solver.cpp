@@ -230,7 +230,8 @@ Result solve(const Domain& d, double speed, std::stop_token stop, Progress repor
         offsets[q] = d.index(c.x, c.y, c.z);
     }
     const auto links = wallLinks(d, offsets);
-    double sum = 0, sumSquared = 0;
+    Vec3 sum;
+    double sumSquaredDrag = 0;
     float previousInlet = 0;
     int previous = 0;
 #ifdef _OPENMP
@@ -260,17 +261,26 @@ Result solve(const Domain& d, double speed, std::stop_token stop, Progress repor
 
         // Halfway bounce-back. Write reflected values into unused solid slots
         // before streaming, so each fluid site can pull all its populations unconditionally.
-        double impulse = 0;
+        const bool measure = step > steps - averaging;
+        Vec3 impulse;
         for (const auto& link : links)
         {
             const float reflected = current[link.fluid][link.outgoing];
             current[link.wall][link.incoming] = reflected;
-            impulse += 2.0 * directions[link.outgoing].x * reflected;
+            if (measure)
+            {
+                // The lattice axes already follow the axial, lateral and up directions of the flow frame.
+                const auto c = directions[link.outgoing];
+                const double momentum = 2.0 * reflected;
+                impulse.x += momentum * c.x;
+                impulse.y += momentum * c.y;
+                impulse.z += momentum * c.z;
+            }
         }
-        if (step > steps - averaging)
+        if (measure)
         {
-            sum += impulse;
-            sumSquared += impulse * impulse;
+            sum = sum + impulse;
+            sumSquaredDrag += impulse.x * impulse.x;
         }
 
         // Equilibrium at inlet and far sides. Zero streamwise gradient at outlet.
@@ -321,11 +331,21 @@ Result solve(const Domain& d, double speed, std::stop_token stop, Progress repor
         }
     }
 
-    const double mean = sum / averaging;
-    result.drag = forceUnit * mean;
-    result.fluctuation = forceUnit * std::sqrt(std::max(0.0, sumSquared / averaging - mean * mean));
+    const double meanDrag = sum.x / averaging;
+    result.drag = forceUnit * meanDrag;
+    result.sideForce = forceUnit * (sum.y / averaging);
+    result.lift = forceUnit * (sum.z / averaging);
+    const double dragVariance = sumSquaredDrag / averaging - meanDrag * meanDrag;
+    result.fluctuation = forceUnit * std::sqrt(std::max(0.0, dragVariance));
     result.dynamicPressure = 0.5 * airDensity * speed * speed;
-    result.coefficient = result.drag / (result.dynamicPressure * d.area);
+    const double referenceForce = result.dynamicPressure * d.area;
+    result.coefficient = result.drag / referenceForce;
+    result.liftCoefficient = result.lift / referenceForce;
+    result.sideCoefficient = result.sideForce / referenceForce;
+    if (result.drag != 0)
+    {
+        result.liftToDrag = result.lift / result.drag;
+    }
     result.pressure.resize(d.solid.size());
     result.velocity = extractFields(d, current, velocityUnit, result.pressure);
     result.steps = steps;

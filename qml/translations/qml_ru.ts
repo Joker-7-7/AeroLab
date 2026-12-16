@@ -147,6 +147,18 @@
         <translation>Наибольший габарит</translation>
     </message>
     <message>
+        <source>Reference area</source>
+        <translation>Опорная площадь</translation>
+    </message>
+    <message>
+        <source>Auto</source>
+        <translation>Авто</translation>
+    </message>
+    <message>
+        <source>Leave blank to use the projected area for Cd, Cl and Cy.</source>
+        <translation>Оставьте поле пустым, чтобы считать Cd, Cl и Cy по площади проекции.</translation>
+    </message>
+    <message>
         <source>AIRFLOW</source>
         <translation>ВОЗДУШНЫЙ ПОТОК</translation>
     </message>
@@ -271,8 +283,24 @@
         <translation>Н</translation>
     </message>
     <message>
-        <source>Drag coefficient Cᴅ</source>
-        <translation>Коэффициент Cᴅ</translation>
+        <source>Lift</source>
+        <translation>Подъёмная сила</translation>
+    </message>
+    <message>
+        <source>Side force</source>
+        <translation>Боковая сила</translation>
+    </message>
+    <message>
+        <source>Lift-to-drag ratio</source>
+        <translation>Качество L/D</translation>
+    </message>
+    <message>
+        <source>The D3Q19 solver averages forces over the final third of the run. At zero angles, drag acts along +X, side force along +Y and lift along +Z. These axes rotate with the flow. σ measures drag fluctuations.</source>
+        <translation>Решатель D3Q19 усредняет силы за последнюю треть расчёта. При нулевых углах ось сопротивления направлена вдоль +X, боковой силы — вдоль +Y, подъёмной — вдоль +Z. Оси поворачиваются вместе с потоком. σ показывает колебания сопротивления.</translation>
+    </message>
+    <message>
+        <source>Cd, Cl and Cy use the projected area by default. Enter a fixed reference area to compare angles. L/D is the signed ratio of mean lift to mean drag.</source>
+        <translation>По умолчанию Cd, Cl и Cy рассчитываются по площади проекции. Для сравнения углов задайте опорную площадь. L/D — отношение средней подъёмной силы к среднему сопротивлению с учётом знака.</translation>
     </message>
     <message>
         <source>Projected area</source>
@@ -305,10 +333,6 @@
     <message>
         <source>For STL files, enter the largest dimension in millimeters. The model must be closed. Walls and gaps smaller than a grid cell may disappear.</source>
         <translation>Для STL укажите наибольший габарит в миллиметрах. Модель должна быть замкнутой. Тонкие стенки и зазоры меньше шага сетки могут исчезнуть.</translation>
-    </message>
-    <message>
-        <source>The D3Q19 lattice Boltzmann solver uses the Smagorinsky model to compute the velocity field. Drag is calculated from momentum exchange at the boundary and averaged over the final third of the run. σ measures its fluctuations.</source>
-        <translation>Решатель LBM D3Q19 с моделью Смагоринского вычисляет поле скорости. Сила вдоль потока получена по обмену импульсом на границе и усреднена за последнюю треть расчёта. σ показывает её колебания.</translation>
     </message>
     <message>
         <source>Highlights follow the local airflow at a scaled speed. Vorticity also shows strong shear. Pressure shows the final static pressure relative to the inlet. Blue means lower pressure and red means higher pressure.</source>

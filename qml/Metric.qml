@@ -6,6 +6,7 @@ ColumnLayout {
     id: metric
     required property string title
     required property string value
+    required property string detail
     property string unit: ""
     property bool primary: false
     spacing: 5
@@ -37,5 +38,11 @@ ColumnLayout {
             Layout.alignment: Qt.AlignBaseline
         }
         Item { Layout.fillWidth: true }
+    }
+    Label {
+        text: metric.detail
+        color: "#b1c6de"
+        font.pixelSize: 14
+        font.weight: Font.Medium
     }
 }

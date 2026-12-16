@@ -3,6 +3,7 @@
 #include <gtest/gtest.h>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QLocale>
 #include <QQmlApplicationEngine>
 #include <QQuickStyle>
 #include <QQuickWindow>
@@ -98,11 +99,20 @@ TEST(Viewer, Language)
         const auto result = view->result();
         auto* range = findItem(window->contentItem(), "pressureRange");
         auto* cpRange = findItem(window->contentItem(), "cpRange");
-        ASSERT_TRUE(range && cpRange);
+        auto* area = findItem(window->contentItem(), "referenceArea");
+        auto* lift = findItem(window->contentItem(), "liftMetric");
+        ASSERT_TRUE(range && cpRange && area && lift);
+        EXPECT_EQ(lift->property("title").toString(), "Lift");
+        ASSERT_TRUE(area->setProperty("text", "0,25"));
+        ASSERT_TRUE(QMetaObject::invokeMethod(area, "editingFinished"));
+        EXPECT_EQ(area->property("text").toString(), "0.25");
         EXPECT_TRUE(range->property("text").toString().startsWith("Static pressure"));
         EXPECT_TRUE(cpRange->property("text").toString().startsWith("Pressure coefficient"));
         click(window, russian);
         EXPECT_EQ(window->property("status").toString(), "Готово");
+        EXPECT_EQ(lift->property("title").toString(), "Подъёмная сила");
+        EXPECT_EQ(area->property("text").toString(), "0,25");
+        EXPECT_DOUBLE_EQ(area->property("value").toDouble(), 0.25);
         EXPECT_TRUE(range->property("text").toString().startsWith("Статическое давление"));
         EXPECT_TRUE(cpRange->property("text").toString().startsWith("Коэффициент давления"));
         EXPECT_EQ(input->property("text").toString(), "12,5");
@@ -153,7 +163,7 @@ TEST(Viewer, Window)
         }
     });
     engine.load(QUrl(QStringLiteral("qrc:/qml/Main.qml")));
-    ASSERT_FALSE(engine.rootObjects().isEmpty());
+    ASSERT_FALSE(engine.rootObjects().isEmpty()) << warnings.join("\n").toStdString();
     auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().front());
     ASSERT_NE(window, nullptr);
     ASSERT_TRUE(QTest::qWaitForWindowExposed(window, 10000));
@@ -223,10 +233,47 @@ TEST(Viewer, Window)
     click(window, run);
     ASSERT_TRUE(QTest::qWaitFor([&] { return view->progress() == 100; }, 30000));
     EXPECT_NEAR(view->result().value("area").toDouble(), 0.06, 1e-6);
+    auto* angle = findItem(window->contentItem(), "azimuth");
+    auto* elevation = findItem(window->contentItem(), "elevation");
+    auto* referenceArea = findItem(window->contentItem(), "referenceArea");
+    auto* dragMetric = findItem(window->contentItem(), "dragMetric");
+    auto* liftMetric = findItem(window->contentItem(), "liftMetric");
+    auto* sideMetric = findItem(window->contentItem(), "sideMetric");
+    auto* ratioMetric = findItem(window->contentItem(), "ratioMetric");
+    ASSERT_TRUE(angle && elevation && referenceArea && dragMetric && liftMetric && sideMetric && ratioMetric);
     window->resize(1024, 700);
     saveScreenshot(window, "box");
-    auto* angle = findItem(window->contentItem(), "azimuth");
-    ASSERT_NE(angle, nullptr);
+    ASSERT_TRUE(angle->setProperty("value", 25));
+    ASSERT_TRUE(elevation->setProperty("value", 15));
+    ASSERT_TRUE(QMetaObject::invokeMethod(window, "run"));
+    ASSERT_TRUE(QTest::qWaitFor([&] { return view->progress() == 100; }, 30000));
+    const auto forces = view->result();
+    const double drag = forces.value("force").toDouble();
+    const double lift = forces.value("lift").toDouble();
+    const double sideForce = forces.value("sideForce").toDouble();
+    ASSERT_GT(drag, 0);
+    EXPECT_GT(lift, 0);
+    EXPECT_GT(sideForce, 0);
+    EXPECT_NEAR(forces.value("liftToDrag").toDouble(), lift / drag, 1e-10);
+
+    // A fixed reference area changes only the displayed coefficients.
+    const auto originalCl = liftMetric->property("detail");
+    const auto originalRatio = ratioMetric->property("value");
+    ASSERT_TRUE(referenceArea->setProperty("text", "0.25"));
+    ASSERT_TRUE(QMetaObject::invokeMethod(referenceArea, "editingFinished"));
+    EXPECT_EQ(view->result(), forces);
+    EXPECT_EQ(ratioMetric->property("value"), originalRatio);
+    const auto normalized = [](double force) {
+        return QLocale("ru_RU").toString(force / (88.2 * 0.25), 'f', 3);
+    };
+    EXPECT_TRUE(dragMetric->property("detail").toString().endsWith(normalized(drag)));
+    EXPECT_TRUE(liftMetric->property("detail").toString().endsWith(normalized(lift)));
+    EXPECT_TRUE(sideMetric->property("detail").toString().endsWith(normalized(sideForce)));
+    saveScreenshot(window, "forces");
+    ASSERT_TRUE(referenceArea->setProperty("text", ""));
+    ASSERT_TRUE(QMetaObject::invokeMethod(referenceArea, "editingFinished"));
+    EXPECT_EQ(liftMetric->property("detail"), originalCl);
+    ASSERT_TRUE(elevation->setProperty("value", 0));
     auto* slider = findItem(angle, "parameterSlider");
     ASSERT_NE(slider, nullptr);
     const auto target = slider->mapToScene({slider->width() * 0.74, slider->height() / 2});
@@ -262,6 +309,15 @@ TEST(Viewer, Window)
     view->simulate(1, {}, 500, 300, 200, 0, 0, 0, 10);
     ASSERT_TRUE(QTest::qWaitFor([&] { return !view->running(); }, 5000));
     EXPECT_EQ(view->result().value("force").toDouble(), 0);
+    EXPECT_EQ(view->result().value("lift").toDouble(), 0);
+    EXPECT_EQ(view->result().value("sideForce").toDouble(), 0);
+    EXPECT_FALSE(view->result().contains("cl"));
+    EXPECT_FALSE(view->result().contains("cy"));
+    EXPECT_FALSE(view->result().contains("liftToDrag"));
+    EXPECT_TRUE(dragMetric->property("detail").toString().endsWith("—"));
+    EXPECT_TRUE(liftMetric->property("detail").toString().endsWith("—"));
+    EXPECT_TRUE(sideMetric->property("detail").toString().endsWith("—"));
+    EXPECT_EQ(ratioMetric->property("value").toString(), "—");
     EXPECT_EQ(view->result().value("pressureMin").toDouble(), 0);
     EXPECT_EQ(view->result().value("pressureMax").toDouble(), 0);
     EXPECT_FALSE(view->result().contains("cpMin"));

@@ -175,6 +175,8 @@ void FlowView::calculate(const flow::Settings& settings, std::stop_token stop)
         Snapshot state{d.surface, makeLines(r.velocity, r.pressure), settings.speed > 0,
                        std::max(std::abs(pMin), std::abs(pMax)), r.dynamicPressure};
         QVariantMap values{{"force", r.drag},
+                           {"lift", r.lift},
+                           {"sideForce", r.sideForce},
                            {"cd", r.coefficient},
                            {"pressureMin", pMin},
                            {"pressureMax", pMax},
@@ -184,6 +186,15 @@ void FlowView::calculate(const flow::Settings& settings, std::stop_token stop)
                            {"rms", r.fluctuation},
                            {"steps", r.steps},
                            {"cells", static_cast<int>(d.solid.size())}};
+        if (r.liftCoefficient && r.sideCoefficient)
+        {
+            values.insert("cl", *r.liftCoefficient);
+            values.insert("cy", *r.sideCoefficient);
+        }
+        if (r.liftToDrag)
+        {
+            values.insert("liftToDrag", *r.liftToDrag);
+        }
         const auto cpMin = r.pressureCoefficient(pMin);
         const auto cpMax = r.pressureCoefficient(pMax);
         if (cpMin && cpMax)

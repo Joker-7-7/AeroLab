@@ -93,6 +93,11 @@ TEST(Solver, ZeroAndInvalidSpeed)
     const auto d = prepare({});
     const auto result = solve(d, 0);
     EXPECT_EQ(result.drag, 0);
+    EXPECT_EQ(result.lift, 0);
+    EXPECT_EQ(result.sideForce, 0);
+    EXPECT_FALSE(result.liftCoefficient);
+    EXPECT_FALSE(result.sideCoefficient);
+    EXPECT_FALSE(result.liftToDrag);
     EXPECT_EQ(result.coefficient, 0);
     EXPECT_EQ(result.dynamicPressure, 0);
     EXPECT_FALSE(result.pressureCoefficient(0).has_value());
@@ -142,6 +147,9 @@ TEST(Solver, CancellationDoesNotPublishPartialResult)
     EXPECT_TRUE(stop.stop_requested());
     EXPECT_TRUE(result.velocity.empty());
     EXPECT_TRUE(result.pressure.empty());
+    EXPECT_FALSE(result.liftCoefficient);
+    EXPECT_FALSE(result.sideCoefficient);
+    EXPECT_FALSE(result.liftToDrag);
     EXPECT_FALSE(result.pressureCoefficient(0).has_value());
 }
 
@@ -153,6 +161,11 @@ TEST(Solver, UniformFlowHasNoDragOrVorticity)
     std::fill(d.solid.begin(), d.solid.end(), 0);
     const auto result = solve(d, 10);
     EXPECT_DOUBLE_EQ(result.drag, 0);
+    EXPECT_DOUBLE_EQ(result.lift, 0);
+    EXPECT_DOUBLE_EQ(result.sideForce, 0);
+    EXPECT_EQ(result.liftCoefficient, 0.0);
+    EXPECT_EQ(result.sideCoefficient, 0.0);
+    EXPECT_FALSE(result.liftToDrag);
     ASSERT_EQ(result.pressure.size(), d.solid.size());
     const auto [low, high] = std::minmax_element(result.pressure.begin(), result.pressure.end());
     EXPECT_NEAR(*low, 0, 0.1);
@@ -183,6 +196,10 @@ TEST_P(SphereGrid, DragWakeAndStationaryInterior)
     ASSERT_EQ(r.velocity.size(), d.solid.size());
     ASSERT_EQ(r.pressure.size(), d.solid.size());
     EXPECT_GT(r.drag, 0);
+    EXPECT_NEAR(r.lift, 0, 0.01 * r.drag);
+    EXPECT_NEAR(r.sideForce, 0, 0.01 * r.drag);
+    ASSERT_TRUE(r.liftToDrag);
+    EXPECT_NEAR(*r.liftToDrag, 0, 0.01);
     EXPECT_LT(r.fluctuation, 0.1 * r.drag);
     EXPECT_GT(r.coefficient, 0.1);
     EXPECT_LT(r.coefficient, 3.0);
@@ -221,10 +238,46 @@ TEST_P(SphereGrid, DragWakeAndStationaryInterior)
     }
     EXPECT_GT(maxSpin, 1);
     std::cout << "Sphere N = " << n << ", area = " << d.area << ", Cd = " << r.coefficient
-              << ", F = " << r.drag << " N, RMS = " << r.fluctuation << " N\n";
+              << ", F = " << r.drag << " N, RMS = " << r.fluctuation << " N, lift = " << r.lift
+              << " N, side = " << r.sideForce << " N\n";
 }
 
 INSTANTIATE_TEST_SUITE_P(Resolution, SphereGrid, ::testing::Values(10, 14, 20));
+
+TEST(Solver, MirroredFlowReversesOnlyTheCorrespondingTransverseForce)
+{
+    Settings s;
+    s.shape = Shape::Box;
+    s.size = {1, 0.5, 0.5};
+    s.resolution = 8;
+    for (bool tilt : {false, true})
+    {
+        SCOPED_TRACE(tilt ? "elevation" : "azimuth");
+        s.azimuth = tilt ? 0 : 25;
+        s.elevation = tilt ? 25 : 0;
+        const auto d = prepare(s);
+        const auto positive = solve(d, s.speed);
+        s.azimuth = -s.azimuth;
+        s.elevation = -s.elevation;
+        const auto negative = solve(prepare(s), s.speed);
+
+        ASSERT_GT(positive.drag, 0);
+        const double tolerance = 0.005 * positive.drag;
+        EXPECT_NEAR(negative.drag, positive.drag, tolerance);
+        EXPECT_GT(tilt ? positive.lift : positive.sideForce, tolerance);
+        EXPECT_NEAR(tilt ? positive.sideForce : positive.lift, 0, tolerance);
+        EXPECT_NEAR(negative.lift, tilt ? -positive.lift : positive.lift, tolerance);
+        EXPECT_NEAR(negative.sideForce, tilt ? positive.sideForce : -positive.sideForce, tolerance);
+
+        ASSERT_TRUE(positive.liftCoefficient && positive.sideCoefficient && positive.liftToDrag);
+        const double referenceForce = 0.5 * airDensity * s.speed * s.speed * d.area;
+        EXPECT_NEAR(*positive.liftCoefficient, positive.lift / referenceForce, 1e-10);
+        EXPECT_NEAR(*positive.sideCoefficient, positive.sideForce / referenceForce, 1e-10);
+        EXPECT_NEAR(*positive.liftToDrag, positive.lift / positive.drag, 1e-10);
+        ASSERT_TRUE(negative.liftToDrag);
+        EXPECT_NEAR(*negative.liftToDrag, negative.lift / negative.drag, 1e-10);
+    }
+}
 
 TEST(Solver, EqualReynoldsNumberPreservesDragCoefficient)
 {
@@ -240,6 +293,11 @@ TEST(Solver, EqualReynoldsNumberPreservesDragCoefficient)
     EXPECT_GT(r.drag, 0);
     EXPECT_NEAR(scaled.coefficient, r.coefficient, 1e-5);
     EXPECT_NEAR(scaled.drag, r.drag, 1e-5);
+    ASSERT_TRUE(r.liftCoefficient && r.sideCoefficient && r.liftToDrag);
+    ASSERT_TRUE(scaled.liftCoefficient && scaled.sideCoefficient && scaled.liftToDrag);
+    EXPECT_NEAR(*scaled.liftCoefficient, *r.liftCoefficient, 1e-5);
+    EXPECT_NEAR(*scaled.sideCoefficient, *r.sideCoefficient, 1e-5);
+    EXPECT_NEAR(*scaled.liftToDrag, *r.liftToDrag, 1e-5);
     // At fixed Re and grid resolution, halving U quarters the gauge pressure in Pa.
     ASSERT_EQ(r.pressure.size(), d.solid.size());
     ASSERT_EQ(scaled.pressure.size(), r.pressure.size());
