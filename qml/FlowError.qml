@@ -23,7 +23,7 @@ Label {
         case "UnresolvedShape": return qsTr("The grid does not resolve the object. Increase the grid resolution or the thickness of the object.")
         case "SpeedOutOfRange": return qsTr("Set the speed to zero or between 0.1 and 70 m/s.")
         case "UnstableFlow": return qsTr("The simulation became unstable. Change the grid resolution or speed.")
-        case "FieldSizeMismatch": return qsTr("The velocity field size does not match the grid.")
+        case "FieldSizeMismatch": return qsTr("The flow field size does not match the grid.")
         case "InvalidSpeed": return qsTr("Invalid flow speed.")
         default: return code
         }

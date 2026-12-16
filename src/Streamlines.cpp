@@ -44,11 +44,12 @@ struct Field
     const Domain& d;
     const std::vector<Vec3>& u;
     const std::vector<double>& curl;
+    const std::vector<double>& pressure;
     double speed;
 
     // Interpolate at fractional lattice positions. A streamline must never
     // continue through the interior of a solid voxel.
-    bool sample(Vec3 p, Vec3& tangent, double& spin, double& magnitude) const
+    bool sample(Vec3 p, Vec3& tangent, double& spin, double& magnitude, double* localPressure = nullptr) const
     {
         if (!(p.x >= 1 && p.y >= 1 && p.z >= 1 && p.x < d.nx - 2 && p.y < d.ny - 2 && p.z < d.nz - 2))
         {
@@ -62,6 +63,7 @@ struct Field
         }
         Vec3 v;
         spin = 0;
+        double weightedPressure = 0, fluidWeight = 0;
         for (int k = 0; k <= 1; ++k)
         {
             for (int j = 0; j <= 1; ++j)
@@ -72,10 +74,20 @@ struct Field
                     const int index = d.index(x + i, y + j, z + k);
                     v = v + u[index] * w;
                     spin += curl[index] * w;
+                    if (localPressure && !d.solid[index])
+                    {
+                        weightedPressure += pressure[index] * w;
+                        fluidWeight += w;
+                    }
                 }
             }
         }
 
+        // Pressure is undefined inside walls. The nearest node is fluid, so its weight is positive.
+        if (localPressure)
+        {
+            *localPressure = weightedPressure / fluidWeight;
+        }
         magnitude = norm(v);
         if (!std::isfinite(magnitude) || !std::isfinite(spin) || !(magnitude > 0.015 * speed))
         {
@@ -94,8 +106,8 @@ struct Field
         for (int i = 0; i * step < distance * d.resolution; ++i)
         {
             Vec3 tangent, midpoint;
-            double spin = 0, magnitude = 0;
-            if (!sample(p, tangent, spin, magnitude))
+            double spin = 0, magnitude = 0, localPressure = 0;
+            if (!sample(p, tangent, spin, magnitude, pressure.empty() ? nullptr : &localPressure))
             {
                 break;
             }
@@ -104,7 +116,7 @@ struct Field
             {
                 break;
             }
-            line.push_back({d.surface->frame.toWorld(local), spin, travelTime});
+            line.push_back({d.surface->frame.toWorld(local), spin, travelTime, localPressure});
             if (!sample(p + tangent * (step / 2), midpoint, spin, magnitude))
             {
                 break;
@@ -122,10 +134,11 @@ struct Field
 };
 } // namespace
 
-Lines trace(const Domain& d, const std::vector<Vec3>& velocity, double speed)
+Lines trace(const Domain& d, const std::vector<Vec3>& velocity, double speed,
+            const std::vector<double>& pressure)
 {
     d.validate();
-    if (velocity.size() != d.solid.size())
+    if (velocity.size() != d.solid.size() || (!pressure.empty() && pressure.size() != d.solid.size()))
     {
         throw std::invalid_argument("FieldSizeMismatch");
     }
@@ -138,7 +151,7 @@ Lines trace(const Domain& d, const std::vector<Vec3>& velocity, double speed)
         return {};
     }
     const auto curl = curlMagnitude(d, velocity, speed);
-    const Field field{d, velocity, curl, speed};
+    const Field field{d, velocity, curl, pressure, speed};
     Lines lines;
     auto add = [&](Vec3 seed, double distance) {
         auto line = field.integrate(seed, distance);

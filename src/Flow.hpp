@@ -78,6 +78,7 @@ struct Sample
     Vec3 point;
     double vorticity;      // |curl(u)| * L / U
     double travelTime = 0; // from the seed, in units of L / U
+    double pressure = 0;   // static pressure relative to the free stream, Pa
 };
 
 using Lines = std::vector<std::vector<Sample>>;
@@ -89,13 +90,15 @@ struct Result
     double reynolds = 0;
     double fluctuation = 0; // RMS of force about the mean in N
     int steps = 0;
-    std::vector<Vec3> velocity; // in the flow frame, m/s
+    std::vector<Vec3> velocity;   // in the flow frame, m/s
+    std::vector<double> pressure; // final p - p_inlet in Pa. Ignore solid nodes (stored as zero).
 };
 
 // The optional preview is only valid for the duration of the callback.
 using Progress = std::function<void(int percent, const std::vector<Vec3>* preview)>;
 Domain prepare(const Settings& settings);
-// Synchronous. Cancellation returns an empty velocity field.
+// Synchronous. Cancellation returns empty velocity and pressure fields.
 Result solve(const Domain& domain, double speed, std::stop_token stop = {}, Progress report = {});
-Lines trace(const Domain& domain, const std::vector<Vec3>& velocity, double speed);
+Lines trace(const Domain& domain, const std::vector<Vec3>& velocity, double speed,
+            const std::vector<double>& pressure = {});
 } // namespace flow

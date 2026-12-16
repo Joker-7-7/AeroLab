@@ -48,9 +48,9 @@ void FlowView::camera(int view)
     });
 }
 
-void FlowView::setDisplay(bool lines, bool vorticity, bool grid, bool animated)
+void FlowView::setDisplay(bool lines, LineColor color, bool grid, bool animated)
 {
-    display_ = {lines, vorticity, grid, animated};
+    display_ = {lines, color == Vorticity, grid, animated, color == Pressure};
     dispatch_async([options = display_](vtkRenderWindow*, vtkUserData data) {
         Scene::SafeDownCast(data)->setDisplay(options);
     });
@@ -136,8 +136,8 @@ void FlowView::calculate(const flow::Settings& settings, std::stop_token stop)
             return;
         }
         post([this, surface = d.surface, speed = settings.speed] { present({surface, {}, speed > 0}); });
-        auto makeLines = [&](const std::vector<flow::Vec3>& field) {
-            return std::make_shared<const flow::Lines>(flow::trace(d, field, settings.speed));
+        auto makeLines = [&](const std::vector<flow::Vec3>& field, const std::vector<double>& pressure = {}) {
+            return std::make_shared<const flow::Lines>(flow::trace(d, field, settings.speed, pressure));
         };
         auto progress = [&](int percent, const std::vector<flow::Vec3>* preview) {
             auto lines = preview ? makeLines(*preview) : nullptr;
@@ -154,9 +154,23 @@ void FlowView::calculate(const flow::Settings& settings, std::stop_token stop)
         {
             return;
         }
-        Snapshot state{d.surface, makeLines(r.velocity), settings.speed > 0};
+        // Node zero is on the inlet. Ignore the placeholder values inside the body.
+        double pMin = r.pressure.front(), pMax = pMin;
+        for (size_t i = 0; i < r.pressure.size(); ++i)
+        {
+            if (!d.solid[i])
+            {
+                pMin = std::min(pMin, r.pressure[i]);
+                pMax = std::max(pMax, r.pressure[i]);
+            }
+        }
+        Snapshot state{d.surface, makeLines(r.velocity, r.pressure), settings.speed > 0,
+                       std::max(std::abs(pMin), std::abs(pMax))};
         const QVariantMap values{{"force", r.drag},
                                  {"cd", r.coefficient},
+                                 {"pressureMin", pMin},
+                                 {"pressureMax", pMax},
+                                 {"pressureLimit", state.pressureLimit},
                                  {"area", d.area},
                                  {"re", r.reynolds},
                                  {"rms", r.fluctuation},

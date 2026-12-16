@@ -95,6 +95,8 @@ TEST(Solver, ZeroAndInvalidSpeed)
     EXPECT_EQ(result.drag, 0);
     EXPECT_EQ(result.coefficient, 0);
     EXPECT_EQ(result.steps, 0);
+    ASSERT_EQ(result.pressure.size(), d.solid.size());
+    EXPECT_TRUE(std::all_of(result.pressure.begin(), result.pressure.end(), [](double p) { return p == 0; }));
     EXPECT_TRUE(trace(d, result.velocity, 0).empty());
     EXPECT_THROW(solve(d, -1), std::invalid_argument);
     EXPECT_THROW(solve(d, std::numeric_limits<double>::quiet_NaN()), std::invalid_argument);
@@ -137,6 +139,7 @@ TEST(Solver, CancellationDoesNotPublishPartialResult)
     const auto result = solve(d, 5, stop.get_token(), [&](int, auto*) { stop.request_stop(); });
     EXPECT_TRUE(stop.stop_requested());
     EXPECT_TRUE(result.velocity.empty());
+    EXPECT_TRUE(result.pressure.empty());
 }
 
 TEST(Solver, UniformFlowHasNoDragOrVorticity)
@@ -147,6 +150,10 @@ TEST(Solver, UniformFlowHasNoDragOrVorticity)
     std::fill(d.solid.begin(), d.solid.end(), 0);
     const auto result = solve(d, 10);
     EXPECT_DOUBLE_EQ(result.drag, 0);
+    ASSERT_EQ(result.pressure.size(), d.solid.size());
+    const auto [low, high] = std::minmax_element(result.pressure.begin(), result.pressure.end());
+    EXPECT_NEAR(*low, 0, 0.1);
+    EXPECT_NEAR(*high, 0, 0.1);
     const auto center = result.velocity[d.index(18, 12, 12)];
     EXPECT_NEAR(center.x, 10, 0.005);
     EXPECT_NEAR(center.y, 0, 0.001);
@@ -168,20 +175,28 @@ TEST_P(SphereGrid, DragWakeAndStationaryInterior)
     const auto d = prepare(s);
     const auto r = solve(d, s.speed);
     ASSERT_EQ(r.velocity.size(), d.solid.size());
+    ASSERT_EQ(r.pressure.size(), d.solid.size());
     EXPECT_GT(r.drag, 0);
     EXPECT_LT(r.fluctuation, 0.1 * r.drag);
     EXPECT_GT(r.coefficient, 0.1);
     EXPECT_LT(r.coefficient, 3.0);
     EXPECT_NEAR(r.drag, 0.5 * airDensity * s.speed * s.speed * d.area * r.coefficient, 1e-8);
     EXPECT_NEAR(r.reynolds, 400000, 1e-6);
+    // The first fluid node upstream of the sphere approaches stagnation pressure.
+    const double dynamicPressure = 0.5 * airDensity * s.speed * s.speed;
+    EXPECT_NEAR(r.pressure[d.index(0, 2 * n, 2 * n)], 0, 0.01);
+    EXPECT_NEAR(r.pressure[d.index(5 * n / 2 - 1, 2 * n, 2 * n)], dynamicPressure, 0.5 * dynamicPressure);
+    EXPECT_LT(r.pressure[d.index(38 * n / 10, 2 * n, 2 * n)], 0);
     EXPECT_LT(r.velocity[d.index(38 * n / 10, 2 * n, 2 * n)].x, 0.85 * s.speed);
     for (size_t i = 0; i < r.velocity.size(); ++i)
     {
         const auto v = r.velocity[i];
         ASSERT_TRUE(std::isfinite(v.dot(v)));
+        ASSERT_TRUE(std::isfinite(r.pressure[i]));
         if (d.solid[i])
         {
             ASSERT_EQ(v.dot(v), 0);
+            ASSERT_EQ(r.pressure[i], 0);
         }
     }
     const auto lines = trace(d, r.velocity, s.speed);
@@ -216,7 +231,40 @@ TEST(Solver, EqualReynoldsNumberPreservesDragCoefficient)
     EXPECT_GT(r.drag, 0);
     EXPECT_NEAR(scaled.coefficient, r.coefficient, 1e-5);
     EXPECT_NEAR(scaled.drag, r.drag, 1e-5);
+    // At fixed Re and grid resolution, halving U quarters the gauge pressure in Pa.
+    ASSERT_EQ(r.pressure.size(), d.solid.size());
+    ASSERT_EQ(scaled.pressure.size(), r.pressure.size());
+    const auto peak = std::max_element(r.pressure.begin(), r.pressure.end());
+    ASSERT_GT(*peak, 0);
+    EXPECT_NEAR(scaled.pressure[peak - r.pressure.begin()], *peak / 4, 1e-5);
     std::cout << "Rotated cube Cd = " << r.coefficient << "\n";
+}
+
+TEST(Visualization, PressureInterpolationExcludesSolidNodes)
+{
+    const auto d = prepare({});
+    std::vector<Vec3> velocity(d.solid.size(), {1, 0, 0});
+    std::vector<double> pressure(d.solid.size(), -12.5);
+    for (size_t i = 0; i < d.solid.size(); ++i)
+    {
+        if (d.solid[i])
+        {
+            velocity[i] = {};
+            pressure[i] = 0;
+        }
+    }
+
+    const auto lines = trace(d, velocity, 1, pressure);
+    ASSERT_FALSE(lines.empty());
+    for (const auto& line : lines)
+    {
+        for (const auto& sample : line)
+        {
+            ASSERT_NEAR(sample.pressure, -12.5, 1e-10);
+        }
+    }
+    pressure.pop_back();
+    EXPECT_THROW(trace(d, velocity, 1, pressure), std::invalid_argument);
 }
 
 TEST(Visualization, TravelTimeUsesLocalVelocityAlongReversedFlow)
@@ -226,13 +274,15 @@ TEST(Visualization, TravelTimeUsesLocalVelocityAlongReversedFlow)
     auto d = prepare(s);
     std::fill(d.solid.begin(), d.solid.end(), 0);
     std::vector<Vec3> velocity(d.solid.size());
+    std::vector<double> pressure(d.solid.size());
     for (size_t i = 0; i < velocity.size(); ++i)
     {
         const double x = d.position({double(i % d.nx), 0, 0}).x;
         velocity[i] = {-s.speed * (1.0 + 0.2 * x), 0, 0};
+        pressure[i] = 10 * x;
     }
 
-    const auto lines = trace(d, velocity, s.speed);
+    const auto lines = trace(d, velocity, s.speed, pressure);
     ASSERT_FALSE(lines.empty());
     const auto& line = lines.front();
     ASSERT_GT(line.size(), 1);
@@ -242,6 +292,7 @@ TEST(Visualization, TravelTimeUsesLocalVelocityAlongReversedFlow)
         // The flow frame's X axis points along world Y.
         const auto& a = line[i - 1];
         const auto& b = line[i];
+        EXPECT_NEAR(b.pressure, 10 * b.point.y, 1e-10);
         ASSERT_LT(b.point.y, a.point.y);
         const double mid = (a.point.y + b.point.y) / 2;
         EXPECT_NEAR(b.travelTime - a.travelTime, (a.point.y - b.point.y) / (1.0 + 0.2 * mid), 1e-10);

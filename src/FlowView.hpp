@@ -17,6 +17,14 @@ class FlowView : public QQuickVTKItem
     Q_PROPERTY(bool hasLines READ hasLines NOTIFY statusChanged)
 
   public:
+    enum LineColor
+    {
+        Uniform,
+        Vorticity,
+        Pressure
+    };
+    Q_ENUM(LineColor)
+
     explicit FlowView(QQuickItem* parent = nullptr);
     ~FlowView() override;
 
@@ -29,7 +37,7 @@ class FlowView : public QQuickVTKItem
     Q_INVOKABLE void simulate(int shape, const QUrl& file, double xMm, double yMm, double zMm, double speed,
                               double azimuth, double elevation, int resolution);
     Q_INVOKABLE void cancel();
-    Q_INVOKABLE void setDisplay(bool lines, bool vorticity, bool grid, bool animated = true);
+    Q_INVOKABLE void setDisplay(bool lines, LineColor color, bool grid, bool animated = true);
     Q_INVOKABLE void advanceFlow(double seconds);
     Q_INVOKABLE void camera(int view);
 

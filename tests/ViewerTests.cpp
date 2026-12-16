@@ -61,7 +61,7 @@ void checkMotion(QQuickWindow* window, FlowView* view, bool expected)
     QTest::qWait(150);
     const auto second = frame();
     ASSERT_FALSE(second.isNull());
-    EXPECT_EQ(first != second, expected);
+    EXPECT_EQ(first != second, expected) << "Window visibility " << window->visibility();
 }
 } // namespace
 
@@ -96,8 +96,12 @@ TEST(Viewer, Language)
         EXPECT_TRUE(window->property("status").toString().startsWith("Running"));
         ASSERT_TRUE(QTest::qWaitFor([&] { return view->progress() == 100; }, 30000));
         const auto result = view->result();
+        auto* range = findItem(window->contentItem(), "pressureRange");
+        ASSERT_NE(range, nullptr);
+        EXPECT_TRUE(range->property("text").toString().startsWith("Static pressure"));
         click(window, russian);
         EXPECT_EQ(window->property("status").toString(), "Готово");
+        EXPECT_TRUE(range->property("text").toString().startsWith("Статическое давление"));
         EXPECT_EQ(input->property("text").toString(), "12,5");
         EXPECT_EQ(view->result(), result);
         click(window, english);
@@ -155,6 +159,8 @@ TEST(Viewer, Window)
     ASSERT_TRUE(QTest::qWaitFor([&] { return !view->running(); }, 30000)) << view->progress();
     EXPECT_TRUE(view->error().isEmpty()) << view->error().toStdString();
     EXPECT_GT(view->result().value("force").toDouble(), 0);
+    EXPECT_LT(view->result().value("pressureMin").toDouble(), 0);
+    EXPECT_GT(view->result().value("pressureMax").toDouble(), 0);
     saveScreenshot(window, "sphere");
 
     auto* box = findItem(window->contentItem(), "shape2");
@@ -162,13 +168,24 @@ TEST(Viewer, Window)
     auto* lines = findItem(window->contentItem(), "linesToggle");
     auto* motion = findItem(window->contentItem(), "motionToggle");
     auto* spin = findItem(window->contentItem(), "spinToggle");
-    ASSERT_TRUE(box && run && lines && motion && spin);
+    auto* pressure = findItem(window->contentItem(), "pressureToggle");
+    ASSERT_TRUE(box && run && lines && motion && spin && pressure);
     ASSERT_TRUE(view->hasLines());
     checkMotion(window, view, true);
     click(window, motion);
     checkMotion(window, view, false);
-    click(window, spin);
+    const auto result = view->result();
+    click(window, pressure);
+    EXPECT_TRUE(pressure->property("checked").toBool());
+    EXPECT_FALSE(spin->property("checked").toBool());
+    EXPECT_EQ(view->result(), result);
+    saveScreenshot(window, "pressure");
     click(window, motion);
+    checkMotion(window, view, true);
+    click(window, spin);
+    EXPECT_FALSE(pressure->property("checked").toBool());
+    click(window, spin);
+    EXPECT_FALSE(spin->property("checked").toBool());
     checkMotion(window, view, true);
     click(window, spin);
     EXPECT_EQ(view->progress(), 100);
@@ -215,6 +232,7 @@ TEST(Viewer, Window)
     click(window, lines);
     EXPECT_FALSE(lines->property("checked").toBool());
     EXPECT_FALSE(motion->isEnabled());
+    EXPECT_FALSE(pressure->isEnabled());
     checkMotion(window, view, false);
     click(window, lines);
     checkMotion(window, view, true);
@@ -224,6 +242,8 @@ TEST(Viewer, Window)
     view->simulate(1, {}, 500, 300, 200, 0, 0, 0, 10);
     ASSERT_TRUE(QTest::qWaitFor([&] { return !view->running(); }, 5000));
     EXPECT_EQ(view->result().value("force").toDouble(), 0);
+    EXPECT_EQ(view->result().value("pressureMin").toDouble(), 0);
+    EXPECT_EQ(view->result().value("pressureMax").toDouble(), 0);
     EXPECT_EQ(view->result().value("steps").toInt(), 0);
     EXPECT_EQ(view->progress(), 100);
     EXPECT_FALSE(view->hasLines());

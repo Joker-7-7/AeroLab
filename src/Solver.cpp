@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <span>
 #include <stdexcept>
 
 #ifdef _OPENMP
@@ -154,15 +155,22 @@ std::vector<WallLink> wallLinks(const Domain& d, const std::array<int, 19>& offs
     return links;
 }
 
-std::vector<Vec3> velocities(const Domain& d, const std::vector<Populations>& f, double unit)
+std::vector<Vec3> extractFields(const Domain& d, const std::vector<Populations>& f, double velocityUnit,
+                                std::span<double> pressure = {})
 {
     std::vector<Vec3> u(f.size());
+    // D3Q19 has c_s^2 = 1/3 and the imposed free-stream density is 1 in lattice units.
+    const double pressureScale = airDensity * velocityUnit * velocityUnit / 3;
     for (size_t i = 0; i < f.size(); ++i)
     {
         if (!d.solid[i])
         {
             const auto m = moments(f[i]);
-            u[i] = Vec3{m.jx, m.jy, m.jz} * (unit / m.rho);
+            u[i] = Vec3{m.jx, m.jy, m.jz} * (velocityUnit / m.rho);
+            if (!pressure.empty())
+            {
+                pressure[i] = (m.rho - 1.0) * pressureScale;
+            }
         }
     }
     return u;
@@ -184,6 +192,7 @@ Result solve(const Domain& d, double speed, std::stop_token stop, Progress repor
     if (speed == 0)
     {
         result.velocity.resize(d.solid.size());
+        result.pressure.resize(d.solid.size());
         return result;
     }
 
@@ -302,7 +311,7 @@ Result solve(const Domain& d, double speed, std::stop_token stop, Progress repor
             previous = percent;
             if (percent == 10 || percent == 48)
             {
-                const auto preview = velocities(d, current, velocityUnit);
+                const auto preview = extractFields(d, current, velocityUnit);
                 report(percent, &preview);
             }
             else
@@ -316,7 +325,8 @@ Result solve(const Domain& d, double speed, std::stop_token stop, Progress repor
     result.drag = forceUnit * mean;
     result.fluctuation = forceUnit * std::sqrt(std::max(0.0, sumSquared / averaging - mean * mean));
     result.coefficient = result.drag / (0.5 * airDensity * speed * speed * d.area);
-    result.velocity = velocities(d, current, velocityUnit);
+    result.pressure.resize(d.solid.size());
+    result.velocity = extractFields(d, current, velocityUnit, result.pressure);
     result.steps = steps;
     return result;
 }

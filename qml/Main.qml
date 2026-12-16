@@ -34,6 +34,7 @@ ApplicationWindow {
     property url stl
     property int quality: 0
     property int cameraMode: 0
+    property int lineColor: FlowView.Vorticity
     property bool initialized: false
     readonly property var names: [qsTr("Sphere"), qsTr("Cube"), qsTr("Box"), "STL"]
     readonly property var resolutions: [10, 14, 20]
@@ -68,7 +69,7 @@ ApplicationWindow {
         run()
     }
     function display() {
-        view.setDisplay(lines.checked, spin.checked, grid.checked, motion.checked)
+        view.setDisplay(lines.checked, lineColor, grid.checked, motion.checked)
     }
 
     Component.onCompleted: {
@@ -116,6 +117,17 @@ ApplicationWindow {
             font.weight: item.filled ? Font.DemiBold : Font.Medium
             verticalAlignment: Text.AlignVCenter
             horizontalAlignment: Text.AlignHCenter
+        }
+    }
+    component ColorButton: Action {
+        required property int mode
+        horizontalPadding: root.width < 1120 ? 6 : 12
+        checkable: true
+        checked: root.lineColor === mode
+        highlight: checked
+        onClicked: {
+            root.lineColor = checked ? mode : FlowView.Uniform
+            root.display()
         }
     }
     component Toggle: AbstractButton {
@@ -420,10 +432,26 @@ ApplicationWindow {
                         anchors.fill: parent
                         anchors.leftMargin: 21
                         anchors.rightMargin: 20
-                        spacing: width < 700 ? 10 : 18
+                        spacing: width < 750 ? 6 : 18
                         Toggle { id: lines; text: qsTr("Streamlines"); objectName: "linesToggle" }
                         Toggle { id: motion; text: qsTr("Animation"); objectName: "motionToggle"; enabled: lines.checked }
-                        Toggle { id: spin; text: qsTr("Vorticity"); objectName: "spinToggle"; enabled: lines.checked }
+                        RowLayout {
+                            spacing: 4
+                            enabled: lines.checked
+                            opacity: enabled ? 1 : 0.48
+                            ColorButton {
+                                id: spin
+                                objectName: "spinToggle"
+                                text: qsTr("Vorticity")
+                                mode: FlowView.Vorticity
+                            }
+                            ColorButton {
+                                id: pressure
+                                objectName: "pressureToggle"
+                                text: qsTr("Pressure")
+                                mode: FlowView.Pressure
+                            }
+                        }
                         Toggle { id: grid; text: qsTr("Grid") }
                         Item { Layout.fillWidth: true }
                         RowLayout {
@@ -434,7 +462,7 @@ ApplicationWindow {
                                     required property string modelData
                                     required property int index
                                     text: modelData
-                                    horizontalPadding: root.width < 1080 ? 9 : 13
+                                    horizontalPadding: root.width < 1120 ? 7 : 13
                                     highlight: root.cameraMode === index
                                     objectName: "camera" + index
                                     onClicked: {
@@ -498,6 +526,17 @@ ApplicationWindow {
                             color: "#a1b6ce"
                             font.pixelSize: 13
                         }
+                        Label {
+                            objectName: "pressureRange"
+                            visible: root.ready
+                            text: {
+                                const low = root.format(root.numbers.pressureMin, 2)
+                                const high = root.format(root.numbers.pressureMax, 2)
+                                return qsTr("Static pressure  p − p∞   %1 Pa").arg(low === high ? low : low + " … " + high)
+                            }
+                            color: "#c3d2e4"
+                            font.pixelSize: 13
+                        }
                     }
                     Rectangle {
                         anchors.top: parent.top
@@ -548,13 +587,14 @@ ApplicationWindow {
                     }
                     Column {
                         id: legend
-                        visible: lines.checked && spin.checked && speed.value > 0 && !view.error
+                        visible: lines.checked && view.hasLines
+                                 && (spin.checked || (pressure.checked && root.ready && root.numbers.pressureLimit > 0))
                         anchors.bottom: parent.bottom
                         anchors.left: parent.left
                         anchors.margins: 23
                         spacing: 7
                         Label {
-                            text: qsTr("Vorticity  |ω| L / U")
+                            text: pressure.checked ? qsTr("Static pressure  p − p∞, Pa") : qsTr("Vorticity  |ω| L / U")
                             color: "#c3d2e4"
                             font.pixelSize: 12
                         }
@@ -562,7 +602,18 @@ ApplicationWindow {
                             width: 198
                             height: 5
                             radius: 3
-                            gradient: Gradient {
+                            gradient: pressure.checked ? pressureGradient : spinGradient
+                            Gradient {
+                                id: pressureGradient
+                                orientation: Gradient.Horizontal
+                                GradientStop { position: 0; color: "#335cff" }
+                                GradientStop { position: 0.35; color: "#30adff" }
+                                GradientStop { position: 0.5; color: "#9cb2c9" }
+                                GradientStop { position: 0.65; color: "#ffab42" }
+                                GradientStop { position: 1; color: "#ff4733" }
+                            }
+                            Gradient {
+                                id: spinGradient
                                 orientation: Gradient.Horizontal
                                 GradientStop { position: 0; color: "#2eadfa" }
                                 GradientStop { position: 0.143; color: "#3be0e0" }
@@ -573,12 +624,16 @@ ApplicationWindow {
                         Row {
                             spacing: 0
                             Repeater {
-                                model: ["0", "1", "2", (3.5).toLocaleString(root.locale, "f", 1) + "+"]
+                                model: pressure.checked
+                                    ? [root.format(-root.numbers.pressureLimit, 2), "0", root.format(root.numbers.pressureLimit, 2)]
+                                    : ["0", "1", "2", (3.5).toLocaleString(root.locale, "f", 1) + "+"]
                                 Label {
                                     required property string modelData
                                     required property int index
                                     text: modelData
-                                    width: index === 3 ? 30 : 57
+                                    width: pressure.checked ? 66 : index === 3 ? 30 : 57
+                                    horizontalAlignment: !pressure.checked || index === 0 ? Text.AlignLeft
+                                                         : index === 1 ? Text.AlignHCenter : Text.AlignRight
                                     color: "#a5b8d0"
                                     font.pixelSize: 11
                                 }
@@ -687,7 +742,7 @@ ApplicationWindow {
                     qsTr("At zero angles, air flows along +X. Azimuth rotates the flow toward +Y and elevation tilts it toward +Z. Rotating the camera does not affect the simulation."),
                     qsTr("For STL files, enter the largest dimension in millimeters. The model must be closed. Walls and gaps smaller than a grid cell may disappear."),
                     qsTr("The D3Q19 lattice Boltzmann solver uses the Smagorinsky model to compute the velocity field. Drag is calculated from momentum exchange at the boundary and averaged over the final third of the run. σ measures its fluctuations."),
-                    qsTr("Highlights follow the local airflow at a scaled playback speed. Color shows the dimensionless magnitude of vorticity. Strong shear can produce red regions even without a closed vortex."),
+                    qsTr("Highlights follow the local airflow at a scaled speed. Vorticity also shows strong shear. Pressure shows the final static pressure relative to the inlet. Blue means lower pressure and red means higher pressure."),
                     qsTr("These results are preliminary. Compare several grid resolutions. The model has not been validated for engineering use and ignores air compressibility.")
                 ]
                 Label {

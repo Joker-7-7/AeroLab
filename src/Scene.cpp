@@ -109,7 +109,7 @@ void configureFlowShader(vtkActor* actor)
                                        "//VTK::Color::Impl\nlinePhase = travelPhase;\n", false);
     shader->AddFragmentShaderReplacement("//VTK::Color::Dec", true,
                                          "//VTK::Color::Dec\nin float linePhase;\n", false);
-    // Keep VTK's vorticity colors and lighting. A bright front fades back along the streamline.
+    // Keep VTK's scalar colors and lighting. A bright front fades back along the streamline.
     shader->AddFragmentShaderReplacement("//VTK::Light::Impl", true, R"(
         //VTK::Light::Impl
         if (flowAnimated != 0)
@@ -129,6 +129,8 @@ void makeLines(vtkActor* actor, const flow::Lines& curves)
     vtkNew<vtkCellArray> cells;
     vtkNew<vtkFloatArray> spin;
     spin->SetName("Vorticity");
+    vtkNew<vtkFloatArray> pressure;
+    pressure->SetName("Pressure");
     vtkNew<vtkFloatArray> phase;
     phase->SetName("TravelPhase");
     for (const auto& line : curves)
@@ -141,6 +143,7 @@ void makeLines(vtkActor* actor, const flow::Lines& curves)
         {
             cells->InsertCellPoint(append(points, sample.point));
             spin->InsertNextValue(static_cast<float>(sample.vorticity));
+            pressure->InsertNextValue(static_cast<float>(sample.pressure));
             phase->InsertNextValue(static_cast<float>(sample.travelTime / period + offset));
         }
     }
@@ -148,7 +151,8 @@ void makeLines(vtkActor* actor, const flow::Lines& curves)
     vtkNew<vtkPolyData> data;
     data->SetPoints(points);
     data->SetLines(cells);
-    data->GetPointData()->SetScalars(spin);
+    data->GetPointData()->AddArray(spin);
+    data->GetPointData()->AddArray(pressure);
     data->GetPointData()->AddArray(phase);
 
     vtkNew<vtkTubeFilter> tubes;
@@ -157,16 +161,11 @@ void makeLines(vtkActor* actor, const flow::Lines& curves)
     tubes->SetRadius(0.0045);
     tubes->CappingOn();
 
-    vtkNew<vtkColorTransferFunction> colors;
-    colors->AddRGBPoint(0.0, 0.18, 0.68, 0.98);
-    colors->AddRGBPoint(0.5, 0.23, 0.88, 0.88);
-    colors->AddRGBPoint(1.7, 0.99, 0.80, 0.35);
-    colors->AddRGBPoint(3.5, 1.00, 0.35, 0.21);
     vtkNew<vtkPolyDataMapper> mapper;
     mapper->SetInputConnection(tubes->GetOutputPort());
     mapper->MapDataArrayToVertexAttribute("travelPhase", phase->GetName(),
                                           vtkDataObject::FIELD_ASSOCIATION_POINTS);
-    mapper->SetLookupTable(colors);
+    mapper->SetScalarModeToUsePointFieldData();
     mapper->UseLookupTableScalarRangeOn();
     actor->SetMapper(mapper);
     actor->GetProperty()->SetColor(0.18, 0.75, 0.97);
@@ -202,6 +201,11 @@ void makeArrows(vtkActor* actor, const flow::Frame& frame)
 
 void Scene::initialize(vtkRenderWindow* window)
 {
+    vorticityColors_->AddRGBPoint(0.0, 0.18, 0.68, 0.98);
+    vorticityColors_->AddRGBPoint(0.5, 0.23, 0.88, 0.88);
+    vorticityColors_->AddRGBPoint(1.7, 0.99, 0.80, 0.35);
+    vorticityColors_->AddRGBPoint(3.5, 1.00, 0.35, 0.21);
+
     window->AddRenderer(renderer_);
     renderer_->SetBackground(0.055, 0.091, 0.143);
     renderer_->SetBackground2(0.092, 0.147, 0.222);
@@ -238,6 +242,15 @@ void Scene::show(const Snapshot& s, Display options)
     if (s.hasLines() && s.lines != snapshot_.lines)
     {
         makeLines(lines_, *s.lines);
+        if (s.pressureLimit > 0)
+        {
+            pressureColors_->RemoveAllPoints();
+            pressureColors_->AddRGBPoint(-s.pressureLimit, 0.20, 0.36, 1.00);
+            pressureColors_->AddRGBPoint(-0.3 * s.pressureLimit, 0.19, 0.68, 1.00);
+            pressureColors_->AddRGBPoint(0, 0.61, 0.70, 0.79);
+            pressureColors_->AddRGBPoint(0.3 * s.pressureLimit, 1.00, 0.67, 0.26);
+            pressureColors_->AddRGBPoint(s.pressureLimit, 1.00, 0.28, 0.20);
+        }
     }
     snapshot_ = s;
     setDisplay(options);
@@ -251,7 +264,9 @@ void Scene::setDisplay(Display options)
     lines_->GetShaderProperty()->GetFragmentCustomUniforms()->SetUniformi("flowAnimated", options.animated);
     if (auto* mapper = lines_->GetMapper())
     {
-        mapper->SetScalarVisibility(options.vorticity);
+        mapper->SetScalarVisibility(options.pressure ? snapshot_.pressureLimit > 0 : options.vorticity);
+        mapper->SelectColorArray(options.pressure ? "Pressure" : "Vorticity");
+        mapper->SetLookupTable(options.pressure ? pressureColors_ : vorticityColors_);
     }
     arrows_->SetVisibility(options.lines && snapshot_.flowing);
     grid_->SetVisibility(options.grid);

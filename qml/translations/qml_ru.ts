@@ -72,7 +72,7 @@
         <translation>Расчёт потерял устойчивость. Измените сетку или скорость.</translation>
     </message>
     <message>
-        <source>The velocity field size does not match the grid.</source>
+        <source>The flow field size does not match the grid.</source>
         <translation>Размер поля не совпадает с сеткой.</translation>
     </message>
     <message>
@@ -211,6 +211,10 @@
         <translation>Завихренность</translation>
     </message>
     <message>
+        <source>Pressure</source>
+        <translation>Давление</translation>
+    </message>
+    <message>
         <source>Grid</source>
         <translation>Сетка</translation>
     </message>
@@ -231,8 +235,16 @@
         <translation>%1 м/с    ·    %2° азимут    ·    %3° подъём</translation>
     </message>
     <message>
+        <source>Static pressure  p − p∞   %1 Pa</source>
+        <translation>Статическое давление  p − p∞   %1 Па</translation>
+    </message>
+    <message>
         <source>Vorticity  |ω| L / U</source>
         <translation>Завихренность  |ω| L / U</translation>
+    </message>
+    <message>
+        <source>Static pressure  p − p∞, Pa</source>
+        <translation>Статическое давление  p − p∞, Па</translation>
     </message>
     <message>
         <source>Drag to rotate       Scroll to zoom</source>
@@ -287,8 +299,8 @@
         <translation>Решатель LBM D3Q19 с моделью Смагоринского вычисляет поле скорости. Сила вдоль потока получена по обмену импульсом на границе и усреднена за последнюю треть расчёта. σ показывает её колебания.</translation>
     </message>
     <message>
-        <source>Highlights follow the local airflow at a scaled playback speed. Color shows the dimensionless magnitude of vorticity. Strong shear can produce red regions even without a closed vortex.</source>
-        <translation>Светлые участки движутся по потоку с учётом местной скорости. Масштаб времени условный. Цвет показывает безразмерный модуль ротора скорости. Красные зоны возможны и при сильном сдвиге без замкнутого вихря.</translation>
+        <source>Highlights follow the local airflow at a scaled speed. Vorticity also shows strong shear. Pressure shows the final static pressure relative to the inlet. Blue means lower pressure and red means higher pressure.</source>
+        <translation>Светлые участки движутся по потоку в условном масштабе времени. Завихренность видна и при сильном сдвиге. Статическое давление на последнем шаге показано относительно входа. Синий цвет означает пониженное давление, красный — повышенное.</translation>
     </message>
     <message>
         <source>These results are preliminary. Compare several grid resolutions. The model has not been validated for engineering use and ignores air compressibility.</source>
