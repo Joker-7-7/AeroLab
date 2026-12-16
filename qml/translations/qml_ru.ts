@@ -215,6 +215,10 @@
         <translation>Давление</translation>
     </message>
     <message>
+        <source>Pressure coefficient</source>
+        <translation>Коэффициент давления</translation>
+    </message>
+    <message>
         <source>Grid</source>
         <translation>Сетка</translation>
     </message>
@@ -237,6 +241,14 @@
     <message>
         <source>Static pressure  p − p∞   %1 Pa</source>
         <translation>Статическое давление  p − p∞   %1 Па</translation>
+    </message>
+    <message>
+        <source>Pressure coefficient  Cₚ   %1</source>
+        <translation>Коэффициент давления  Cₚ   %1</translation>
+    </message>
+    <message>
+        <source>Pressure coefficient  Cₚ</source>
+        <translation>Коэффициент давления  Cₚ</translation>
     </message>
     <message>
         <source>Vorticity  |ω| L / U</source>
@@ -301,6 +313,10 @@
     <message>
         <source>Highlights follow the local airflow at a scaled speed. Vorticity also shows strong shear. Pressure shows the final static pressure relative to the inlet. Blue means lower pressure and red means higher pressure.</source>
         <translation>Светлые участки движутся по потоку в условном масштабе времени. Завихренность видна и при сильном сдвиге. Статическое давление на последнем шаге показано относительно входа. Синий цвет означает пониженное давление, красный — повышенное.</translation>
+    </message>
+    <message>
+        <source>Cₚ = (p − p∞) / (½ρU²), where U is the inlet speed. Colors span −1 to +1. The range under the model name includes all values. Cₚ is undefined at zero speed.</source>
+        <translation>Cₚ = (p − p∞) / (½ρU²), где U — скорость на входе. Цветовая шкала охватывает значения от −1 до +1. Под названием модели указан полный диапазон. При нулевой скорости Cₚ не определён.</translation>
     </message>
     <message>
         <source>These results are preliminary. Compare several grid resolutions. The model has not been validated for engineering use and ignores air compressibility.</source>

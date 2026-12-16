@@ -21,7 +21,8 @@ class FlowView : public QQuickVTKItem
     {
         Uniform,
         Vorticity,
-        Pressure
+        Pressure,
+        PressureCoefficient
     };
     Q_ENUM(LineColor)
 

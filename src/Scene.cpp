@@ -205,6 +205,7 @@ void Scene::initialize(vtkRenderWindow* window)
     vorticityColors_->AddRGBPoint(0.5, 0.23, 0.88, 0.88);
     vorticityColors_->AddRGBPoint(1.7, 0.99, 0.80, 0.35);
     vorticityColors_->AddRGBPoint(3.5, 1.00, 0.35, 0.21);
+    pressureColors_->ClampingOn();
 
     window->AddRenderer(renderer_);
     renderer_->SetBackground(0.055, 0.091, 0.143);
@@ -242,15 +243,6 @@ void Scene::show(const Snapshot& s, Display options)
     if (s.hasLines() && s.lines != snapshot_.lines)
     {
         makeLines(lines_, *s.lines);
-        if (s.pressureLimit > 0)
-        {
-            pressureColors_->RemoveAllPoints();
-            pressureColors_->AddRGBPoint(-s.pressureLimit, 0.20, 0.36, 1.00);
-            pressureColors_->AddRGBPoint(-0.3 * s.pressureLimit, 0.19, 0.68, 1.00);
-            pressureColors_->AddRGBPoint(0, 0.61, 0.70, 0.79);
-            pressureColors_->AddRGBPoint(0.3 * s.pressureLimit, 1.00, 0.67, 0.26);
-            pressureColors_->AddRGBPoint(s.pressureLimit, 1.00, 0.28, 0.20);
-        }
     }
     snapshot_ = s;
     setDisplay(options);
@@ -264,9 +256,22 @@ void Scene::setDisplay(Display options)
     lines_->GetShaderProperty()->GetFragmentCustomUniforms()->SetUniformi("flowAnimated", options.animated);
     if (auto* mapper = lines_->GetMapper())
     {
-        mapper->SetScalarVisibility(options.pressure ? snapshot_.pressureLimit > 0 : options.vorticity);
-        mapper->SelectColorArray(options.pressure ? "Pressure" : "Vorticity");
-        mapper->SetLookupTable(options.pressure ? pressureColors_ : vorticityColors_);
+        const bool pressure = options.pressure != Display::PressureScale::Off;
+        // Cp is linear in gauge pressure. Mapping +/-q to the endpoints gives a fixed Cp scale of +/-1.
+        const bool cp = options.pressure == Display::PressureScale::Dynamic;
+        const double limit = cp ? snapshot_.dynamicPressure : snapshot_.pressureLimit;
+        if (pressure && limit > 0 && pressureColors_->GetRange()[1] != limit)
+        {
+            pressureColors_->RemoveAllPoints();
+            pressureColors_->AddRGBPoint(-limit, 0.20, 0.36, 1.00);
+            pressureColors_->AddRGBPoint(-0.3 * limit, 0.19, 0.68, 1.00);
+            pressureColors_->AddRGBPoint(0, 0.61, 0.70, 0.79);
+            pressureColors_->AddRGBPoint(0.3 * limit, 1.00, 0.67, 0.26);
+            pressureColors_->AddRGBPoint(limit, 1.00, 0.28, 0.20);
+        }
+        mapper->SetScalarVisibility(pressure ? limit > 0 : options.vorticity);
+        mapper->SelectColorArray(pressure ? "Pressure" : "Vorticity");
+        mapper->SetLookupTable(pressure ? pressureColors_ : vorticityColors_);
     }
     arrows_->SetVisibility(options.lines && snapshot_.flowing);
     grid_->SetVisibility(options.grid);

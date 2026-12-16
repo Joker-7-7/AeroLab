@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <stop_token>
 #include <string>
 #include <vector>
@@ -92,6 +93,17 @@ struct Result
     int steps = 0;
     std::vector<Vec3> velocity;   // in the flow frame, m/s
     std::vector<double> pressure; // final p - p_inlet in Pa. Ignore solid nodes (stored as zero).
+    double dynamicPressure = 0;   // free-stream dynamic pressure, Pa
+
+    // Applies to both grid nodes and interpolated gauge pressures on streamlines.
+    std::optional<double> pressureCoefficient(double gaugePressure) const
+    {
+        if (dynamicPressure == 0)
+        {
+            return std::nullopt;
+        }
+        return gaugePressure / dynamicPressure;
+    }
 };
 
 // The optional preview is only valid for the duration of the callback.

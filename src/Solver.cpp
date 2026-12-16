@@ -324,7 +324,8 @@ Result solve(const Domain& d, double speed, std::stop_token stop, Progress repor
     const double mean = sum / averaging;
     result.drag = forceUnit * mean;
     result.fluctuation = forceUnit * std::sqrt(std::max(0.0, sumSquared / averaging - mean * mean));
-    result.coefficient = result.drag / (0.5 * airDensity * speed * speed * d.area);
+    result.dynamicPressure = 0.5 * airDensity * speed * speed;
+    result.coefficient = result.drag / (result.dynamicPressure * d.area);
     result.pressure.resize(d.solid.size());
     result.velocity = extractFields(d, current, velocityUnit, result.pressure);
     result.steps = steps;

@@ -50,7 +50,15 @@ void FlowView::camera(int view)
 
 void FlowView::setDisplay(bool lines, LineColor color, bool grid, bool animated)
 {
-    display_ = {lines, color == Vorticity, grid, animated, color == Pressure};
+    display_ = {lines, color == Vorticity, grid, animated};
+    if (color == Pressure)
+    {
+        display_.pressure = Display::PressureScale::Range;
+    }
+    else if (color == PressureCoefficient)
+    {
+        display_.pressure = Display::PressureScale::Dynamic;
+    }
     dispatch_async([options = display_](vtkRenderWindow*, vtkUserData data) {
         Scene::SafeDownCast(data)->setDisplay(options);
     });
@@ -165,17 +173,24 @@ void FlowView::calculate(const flow::Settings& settings, std::stop_token stop)
             }
         }
         Snapshot state{d.surface, makeLines(r.velocity, r.pressure), settings.speed > 0,
-                       std::max(std::abs(pMin), std::abs(pMax))};
-        const QVariantMap values{{"force", r.drag},
-                                 {"cd", r.coefficient},
-                                 {"pressureMin", pMin},
-                                 {"pressureMax", pMax},
-                                 {"pressureLimit", state.pressureLimit},
-                                 {"area", d.area},
-                                 {"re", r.reynolds},
-                                 {"rms", r.fluctuation},
-                                 {"steps", r.steps},
-                                 {"cells", static_cast<int>(d.solid.size())}};
+                       std::max(std::abs(pMin), std::abs(pMax)), r.dynamicPressure};
+        QVariantMap values{{"force", r.drag},
+                           {"cd", r.coefficient},
+                           {"pressureMin", pMin},
+                           {"pressureMax", pMax},
+                           {"pressureLimit", state.pressureLimit},
+                           {"area", d.area},
+                           {"re", r.reynolds},
+                           {"rms", r.fluctuation},
+                           {"steps", r.steps},
+                           {"cells", static_cast<int>(d.solid.size())}};
+        const auto cpMin = r.pressureCoefficient(pMin);
+        const auto cpMax = r.pressureCoefficient(pMax);
+        if (cpMin && cpMax)
+        {
+            values.insert("cpMin", *cpMin);
+            values.insert("cpMax", *cpMax);
+        }
         post([this, state, values] {
             present(state);
             result_ = values;

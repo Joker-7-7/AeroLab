@@ -94,6 +94,8 @@ TEST(Solver, ZeroAndInvalidSpeed)
     const auto result = solve(d, 0);
     EXPECT_EQ(result.drag, 0);
     EXPECT_EQ(result.coefficient, 0);
+    EXPECT_EQ(result.dynamicPressure, 0);
+    EXPECT_FALSE(result.pressureCoefficient(0).has_value());
     EXPECT_EQ(result.steps, 0);
     ASSERT_EQ(result.pressure.size(), d.solid.size());
     EXPECT_TRUE(std::all_of(result.pressure.begin(), result.pressure.end(), [](double p) { return p == 0; }));
@@ -140,6 +142,7 @@ TEST(Solver, CancellationDoesNotPublishPartialResult)
     EXPECT_TRUE(stop.stop_requested());
     EXPECT_TRUE(result.velocity.empty());
     EXPECT_TRUE(result.pressure.empty());
+    EXPECT_FALSE(result.pressureCoefficient(0).has_value());
 }
 
 TEST(Solver, UniformFlowHasNoDragOrVorticity)
@@ -154,6 +157,9 @@ TEST(Solver, UniformFlowHasNoDragOrVorticity)
     const auto [low, high] = std::minmax_element(result.pressure.begin(), result.pressure.end());
     EXPECT_NEAR(*low, 0, 0.1);
     EXPECT_NEAR(*high, 0, 0.1);
+    const auto cp = result.pressureCoefficient(*high);
+    ASSERT_TRUE(cp.has_value());
+    EXPECT_NEAR(*cp, 0, 0.002);
     const auto center = result.velocity[d.index(18, 12, 12)];
     EXPECT_NEAR(center.x, 10, 0.005);
     EXPECT_NEAR(center.y, 0, 0.001);
@@ -184,6 +190,9 @@ TEST_P(SphereGrid, DragWakeAndStationaryInterior)
     EXPECT_NEAR(r.reynolds, 400000, 1e-6);
     // The first fluid node upstream of the sphere approaches stagnation pressure.
     const double dynamicPressure = 0.5 * airDensity * s.speed * s.speed;
+    EXPECT_DOUBLE_EQ(r.dynamicPressure, 88.2);
+    EXPECT_EQ(r.pressureCoefficient(dynamicPressure), 1.0);
+    EXPECT_EQ(r.pressureCoefficient(-1.5 * dynamicPressure), -1.5);
     EXPECT_NEAR(r.pressure[d.index(0, 2 * n, 2 * n)], 0, 0.01);
     EXPECT_NEAR(r.pressure[d.index(5 * n / 2 - 1, 2 * n, 2 * n)], dynamicPressure, 0.5 * dynamicPressure);
     EXPECT_LT(r.pressure[d.index(38 * n / 10, 2 * n, 2 * n)], 0);
@@ -236,7 +245,12 @@ TEST(Solver, EqualReynoldsNumberPreservesDragCoefficient)
     ASSERT_EQ(scaled.pressure.size(), r.pressure.size());
     const auto peak = std::max_element(r.pressure.begin(), r.pressure.end());
     ASSERT_GT(*peak, 0);
-    EXPECT_NEAR(scaled.pressure[peak - r.pressure.begin()], *peak / 4, 1e-5);
+    const auto scaledPeak = scaled.pressure[peak - r.pressure.begin()];
+    EXPECT_NEAR(scaledPeak, *peak / 4, 1e-5);
+    const auto cp = r.pressureCoefficient(*peak);
+    const auto scaledCp = scaled.pressureCoefficient(scaledPeak);
+    ASSERT_TRUE(cp && scaledCp);
+    EXPECT_NEAR(*cp, *scaledCp, 1e-5);
     std::cout << "Rotated cube Cd = " << r.coefficient << "\n";
 }
 

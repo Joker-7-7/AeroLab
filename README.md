@@ -1,6 +1,6 @@
 # AeroLab
 
-AeroLab is an interactive wind tunnel built with C++20, Qt Quick, and VTK. It computes three-dimensional velocity and static pressure fields, drag force along the flow direction, drag coefficient, projected area, and Reynolds number. This first release is designed for comparing shapes and visualizing airflow. Grid convergence and agreement with experimental data remain unverified.
+AeroLab is an interactive wind tunnel built with C++20, Qt Quick, and VTK. It computes three-dimensional velocity and static pressure fields, the pressure coefficient, drag force along the flow direction, drag coefficient, projected area, and Reynolds number. This first release is designed for comparing shapes and visualizing airflow. Grid convergence and agreement with experimental data remain unverified.
 
 ![Streamlines around the Nozzle model at an airspeed of 12 m/s](examples/Nozzle.gif)
 
@@ -16,6 +16,7 @@ Use **Русский** or **English** in the top bar to switch the interface lan
 4. Changing a parameter automatically starts a new simulation. You can stop it or choose a different grid resolution. Click **3D**, **Side**, or **Top** to reset the camera to a preset view. Drag with the left mouse button to rotate the scene and scroll to zoom. Camera movements do not affect the simulation.
 5. The highlights follow the airflow along each streamline, speeding up and slowing down with the local flow. Turn off **Animation** to display static streamlines without rerunning the simulation.
 6. Select **Pressure** to color streamlines by static pressure relative to the inlet. Blue indicates lower pressure and red indicates higher pressure. The range under the model name covers all fluid nodes on the final step. The color scale is symmetric about zero. Select **Vorticity** to switch back or click the active mode again for a single color. Switching colors reuses the current results.
+7. Select **Cₚ** to compare flows on a fixed, dimensionless color scale. Values below −1 and above +1 use the endpoint colors. The numerical range under the model name includes the full extrema. At zero speed Cₚ is undefined and the viewer shows a dash.
 
 ## Building and testing
 
@@ -62,6 +63,7 @@ The solver uses a kinetic equation with a relaxation term.
 - **Drag force.** `vtkPolyDataToImageStencil` converts the surface into a mask. The solver applies halfway bounce-back at the body surface and computes force from [momentum exchange](https://cui.unige.ch/~chopard/CA/aDupuisPhD.pdf#page=95) along the reflected lattice links. It converts the force to newtons using the factor ρ·Δx²·(U/uₗ)², where uₗ is the inlet speed in lattice units.
 - **Averaging and coefficients.** The solver averages drag over the final third of the time steps. σ is the standard deviation of drag over that interval. The drag coefficient is Cᴅ = 2F/(ρU²A), where A is the area of occupied cells projected onto a plane perpendicular to the flow. The Reynolds number is Re = UL/ν. Each simulation runs for a fixed number of steps without checking for steady flow.
 - **Static pressure.** The inlet density in lattice units is 1. The solver converts [lattice pressure](https://openlb.gitlab.io/release/content/05_simulation_models.html) to pascals using p − p∞ = (ρₗ − 1) ρ·(U/uₗ)² / 3, where ρₗ is the local lattice density and ρ is the physical air density. At zero speed the entire relative pressure field is zero. Solid nodes are excluded from the range and the interpolation weights are normalized over fluid nodes only.
+- **Pressure coefficient.** The [pressure coefficient](https://ocw.mit.edu/courses/2-23-hydrofoils-and-propellers-spring-2007/6f698ed019180565602e04d6a7a71856_kerwin_notes.pdf#page=34) is Cₚ = (p − p∞) / (½ρU²). The denominator uses the inlet speed U for every fluid node. At 12 m/s the inlet dynamic pressure is 88.2 Pa, so a relative pressure of −44.1 Pa gives Cₚ = −0.5.
 - **Streamlines.** The midpoint method traces streamlines through the latest velocity field using trilinear interpolation. The default color represents |∇×u|L/U. Red indicates high vorticity in this mode, which can also occur in shear layers. Additional seed points behind the body reveal recirculation.
 - **Animation.** The speed at the midpoint of each segment determines its travel time. The animation follows the current velocity field, including reverse flow. Playback time is scaled for visibility. Quadrupling the inlet speed doubles the playback speed.
 

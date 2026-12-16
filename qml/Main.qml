@@ -53,6 +53,11 @@ ApplicationWindow {
             return value.toLocaleString(root.locale, "e", 2)
         return value.toLocaleString(root.locale, "f", digits)
     }
+    function formatRange(minimum, maximum, digits) {
+        const low = format(minimum, digits)
+        const high = format(maximum, digits)
+        return low === high ? low : low + " … " + high
+    }
     function run() {
         delay.stop()
         view.simulate(shape, stl, dimX.value, dimY.value, dimZ.value,
@@ -121,7 +126,7 @@ ApplicationWindow {
     }
     component ColorButton: Action {
         required property int mode
-        horizontalPadding: root.width < 1120 ? 6 : 12
+        horizontalPadding: root.width < 1180 ? 5 : 12
         checkable: true
         checked: root.lineColor === mode
         highlight: checked
@@ -138,7 +143,7 @@ ApplicationWindow {
         implicitHeight: 30
         onClicked: root.display()
         contentItem: Row {
-            spacing: 8
+            spacing: root.width < 1060 ? 5 : 8
             Rectangle {
                 anchors.verticalCenter: parent.verticalCenter
                 width: 29
@@ -430,9 +435,9 @@ ApplicationWindow {
                     color: "#111c2a"
                     RowLayout {
                         anchors.fill: parent
-                        anchors.leftMargin: 21
-                        anchors.rightMargin: 20
-                        spacing: width < 750 ? 6 : 18
+                        anchors.leftMargin: root.width < 1060 ? 14 : 21
+                        anchors.rightMargin: root.width < 1060 ? 14 : 20
+                        spacing: width < 690 ? 5 : width < 810 ? 10 : 18
                         Toggle { id: lines; text: qsTr("Streamlines"); objectName: "linesToggle" }
                         Toggle { id: motion; text: qsTr("Animation"); objectName: "motionToggle"; enabled: lines.checked }
                         RowLayout {
@@ -451,6 +456,16 @@ ApplicationWindow {
                                 text: qsTr("Pressure")
                                 mode: FlowView.Pressure
                             }
+                            ColorButton {
+                                id: cp
+                                objectName: "cpToggle"
+                                text: "Cₚ"
+                                mode: FlowView.PressureCoefficient
+                                Accessible.name: qsTr("Pressure coefficient")
+                                ToolTip.visible: hovered
+                                ToolTip.delay: 500
+                                ToolTip.text: Accessible.name
+                            }
                         }
                         Toggle { id: grid; text: qsTr("Grid") }
                         Item { Layout.fillWidth: true }
@@ -462,7 +477,7 @@ ApplicationWindow {
                                     required property string modelData
                                     required property int index
                                     text: modelData
-                                    horizontalPadding: root.width < 1120 ? 7 : 13
+                                    horizontalPadding: root.width < 1180 ? 7 : 13
                                     highlight: root.cameraMode === index
                                     objectName: "camera" + index
                                     onClicked: {
@@ -529,11 +544,16 @@ ApplicationWindow {
                         Label {
                             objectName: "pressureRange"
                             visible: root.ready
-                            text: {
-                                const low = root.format(root.numbers.pressureMin, 2)
-                                const high = root.format(root.numbers.pressureMax, 2)
-                                return qsTr("Static pressure  p − p∞   %1 Pa").arg(low === high ? low : low + " … " + high)
-                            }
+                            text: qsTr("Static pressure  p − p∞   %1 Pa")
+                                .arg(root.formatRange(root.numbers.pressureMin, root.numbers.pressureMax, 2))
+                            color: "#c3d2e4"
+                            font.pixelSize: 13
+                        }
+                        Label {
+                            objectName: "cpRange"
+                            visible: root.ready
+                            text: qsTr("Pressure coefficient  Cₚ   %1")
+                                .arg(root.formatRange(root.numbers.cpMin, root.numbers.cpMax, 3))
                             color: "#c3d2e4"
                             font.pixelSize: 13
                         }
@@ -587,14 +607,18 @@ ApplicationWindow {
                     }
                     Column {
                         id: legend
+                        readonly property bool pressureScale: pressure.checked || cp.checked
                         visible: lines.checked && view.hasLines
-                                 && (spin.checked || (pressure.checked && root.ready && root.numbers.pressureLimit > 0))
+                                 && (spin.checked || (pressure.checked && root.numbers.pressureLimit > 0)
+                                     || (cp.checked && root.numbers.cpMin !== undefined))
                         anchors.bottom: parent.bottom
                         anchors.left: parent.left
                         anchors.margins: 23
                         spacing: 7
                         Label {
-                            text: pressure.checked ? qsTr("Static pressure  p − p∞, Pa") : qsTr("Vorticity  |ω| L / U")
+                            objectName: "legendTitle"
+                            text: cp.checked ? qsTr("Pressure coefficient  Cₚ")
+                                  : pressure.checked ? qsTr("Static pressure  p − p∞, Pa") : qsTr("Vorticity  |ω| L / U")
                             color: "#c3d2e4"
                             font.pixelSize: 12
                         }
@@ -602,7 +626,7 @@ ApplicationWindow {
                             width: 198
                             height: 5
                             radius: 3
-                            gradient: pressure.checked ? pressureGradient : spinGradient
+                            gradient: legend.pressureScale ? pressureGradient : spinGradient
                             Gradient {
                                 id: pressureGradient
                                 orientation: Gradient.Horizontal
@@ -624,15 +648,15 @@ ApplicationWindow {
                         Row {
                             spacing: 0
                             Repeater {
-                                model: pressure.checked
+                                model: cp.checked ? ["≤ −1", "0", "≥ 1"] : pressure.checked
                                     ? [root.format(-root.numbers.pressureLimit, 2), "0", root.format(root.numbers.pressureLimit, 2)]
                                     : ["0", "1", "2", (3.5).toLocaleString(root.locale, "f", 1) + "+"]
                                 Label {
                                     required property string modelData
                                     required property int index
                                     text: modelData
-                                    width: pressure.checked ? 66 : index === 3 ? 30 : 57
-                                    horizontalAlignment: !pressure.checked || index === 0 ? Text.AlignLeft
+                                    width: legend.pressureScale ? 66 : index === 3 ? 30 : 57
+                                    horizontalAlignment: !legend.pressureScale || index === 0 ? Text.AlignLeft
                                                          : index === 1 ? Text.AlignHCenter : Text.AlignRight
                                     color: "#a5b8d0"
                                     font.pixelSize: 11
@@ -743,6 +767,7 @@ ApplicationWindow {
                     qsTr("For STL files, enter the largest dimension in millimeters. The model must be closed. Walls and gaps smaller than a grid cell may disappear."),
                     qsTr("The D3Q19 lattice Boltzmann solver uses the Smagorinsky model to compute the velocity field. Drag is calculated from momentum exchange at the boundary and averaged over the final third of the run. σ measures its fluctuations."),
                     qsTr("Highlights follow the local airflow at a scaled speed. Vorticity also shows strong shear. Pressure shows the final static pressure relative to the inlet. Blue means lower pressure and red means higher pressure."),
+                    qsTr("Cₚ = (p − p∞) / (½ρU²), where U is the inlet speed. Colors span −1 to +1. The range under the model name includes all values. Cₚ is undefined at zero speed."),
                     qsTr("These results are preliminary. Compare several grid resolutions. The model has not been validated for engineering use and ignores air compressibility.")
                 ]
                 Label {
