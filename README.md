@@ -1,26 +1,26 @@
 # AeroLab
 
-Интерактивная аэродинамическая труба на C++20, Qt Quick и VTK. Программа рассчитывает трёхмерное поле скорости, силу сопротивления вдоль потока, коэффициент сопротивления, площадь проекции и число Рейнольдса. Цель первой версии — сравнение форм и визуализация обтекания. Сходимость по сетке и соответствие эксперименту не подтверждены.
+AeroLab is an interactive wind tunnel built with C++20, Qt Quick, and VTK. It computes the three-dimensional velocity field, drag force along the flow direction, drag coefficient, projected area, and Reynolds number. This first release is designed for comparing shapes and visualizing airflow. Grid convergence and agreement with experimental data remain unverified.
 
-![Линии тока вокруг сопла Nozzle при скорости воздуха 12 м/с](examples/Nozzle.gif)
+![Streamlines around the Nozzle model at an airspeed of 12 m/s](examples/Nozzle.gif)
 
-*Обтекание [сопла Nozzle](examples/Nozzle.stl) при скорости 12 м/с. Светлые участки показывают направление потока, цвет линий — завихренность.*
+*Airflow through and around the [Nozzle model](examples/Nozzle.stl) at 12 m/s. Moving highlights show the direction of flow. Streamline colors indicate vorticity.*
 
-## Запуск
+## Running a simulation
 
-Кнопки **Русский** и **English** в верхней панели меняют язык интерфейса и формат чисел. Выбор сохраняется между запусками. Переключение языка не прерывает расчёт.
+Use **Русский** or **English** in the top bar to switch the interface language and number format. AeroLab remembers your choice between sessions. Switching languages leaves the simulation running.
 
-1. Выберите сферу, куб или брусок. Для собственной модели нажмите **STL** или перетащите файл в область рендера. В папке `examples` есть модель сопла `Nozzle.stl` со сквозным каналом вдоль X.
-2. Укажите размеры в миллиметрах. Для STL задаётся максимальный габарит исходной модели. Масштаб одинаков по всем осям. Поддерживаются замкнутые треугольные поверхности в ASCII и бинарном STL. Вершины на стыках должны совпадать. Самопересечения автоматически не исправляются.
-3. Задайте скорость от 0 до 70 м/с, азимут и угол подъёма. Нулевые углы соответствуют движению вдоль +X. Положительный азимут поворачивает поток к +Y, подъём направляет его к +Z. При нулевой скорости сила равна нулю, коэффициент не определён.
-4. После изменения параметров расчёт запускается автоматически. Можно остановить его или выбрать другую сетку. Кнопки **3D**, **Сбоку** и **Сверху** возвращают камеру в стандартное положение. ЛКМ вращает сцену, колесо мыши меняет масштаб. Камера не влияет на физику.
-5. Светлые участки на линиях тока показывают направление движения воздуха и меняют скорость вместе с потоком. Переключатель **Анимация** возвращает статичный вид без повторного расчёта.
+1. Choose **Sphere**, **Cube**, or **Box**. To load your own model, click **STL** or drag the file into the viewport. The `examples` directory includes `Nozzle.stl`, a nozzle with a channel running through it along the X axis.
+2. Enter dimensions in millimeters. For an STL model, enter only the **Largest dimension**. AeroLab scales the other two dimensions proportionally. It accepts closed triangle meshes in ASCII or binary STL format. Vertices along shared edges must coincide. AeroLab does not automatically repair self-intersections.
+3. Set **Speed** between 0 and 70 m/s, then adjust **Azimuth** and **Elevation**. With both angles at zero, air flows along +X. Positive azimuth turns the flow toward +Y, and positive elevation tilts it toward +Z. At zero speed, drag is zero and the drag coefficient is undefined.
+4. Changing a parameter automatically starts a new simulation. You can stop it or choose a different grid resolution. Click **3D**, **Side**, or **Top** to reset the camera to a preset view. Drag with the left mouse button to rotate the scene and scroll to zoom. Camera movements do not affect the simulation.
+5. The highlights follow the airflow along each streamline, speeding up and slowing down with the local flow. Turn off **Animation** to display static streamlines without rerunning the simulation.
 
-## Сборка и тестирование
+## Building and testing
 
-На этой машине проверены MSVC 2022 x64, Qt 6.11.0, VTK 9.5 с `GUISupportQtQuick` и GoogleTest 1.17 из исходников. Требуется CMake 3.24 или новее. Для поиска пакетов используйте `CMAKE_PREFIX_PATH` либо переменные окружения `QT6DIR`, `VTK_DIR`, `GTest_DIR`. Для запуска тестов в Windows добавьте каталоги с DLL Qt и VTK в `PATH`.
+AeroLab requires CMake 3.24 or later. The local build was tested with MSVC 2022 x64, Qt 6.11.0, VTK 9.5 with `GUISupportQtQuick`, and GoogleTest 1.17 built from source. Use `CMAKE_PREFIX_PATH` or the `QT6DIR`, `VTK_DIR`, and `GTest_DIR` environment variables to help CMake find the packages. To run tests on Windows, add the directories containing the Qt and VTK DLLs to `PATH`.
 
-Команды PowerShell из корня проекта для локальной конфигурации с исходниками GoogleTest
+Run these PowerShell commands from the project root. Adjust `GTEST_SOURCE_DIR` to point to your local GoogleTest source tree.
 
 ```powershell
 cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DGTEST_SOURCE_DIR=D:/libs/googletest/src/googletest
@@ -30,36 +30,36 @@ cmake --install build --config Release --prefix "$PWD/build/AeroLab"
 & "$PWD/build/AeroLab/AeroLab.exe"
 ```
 
-С установленным GoogleTest для выбранной конфигурации можно опустить `GTEST_SOURCE_DIR`. Локально установленный пакет содержит только Debug, поэтому для Release использованы исходники. При `-DBUILD_TESTING=OFF` GoogleTest и Qt Test не нужны. При `-DBUILD_GUI=OFF` собираются расчётное ядро и его тесты без окна. При наличии OpenMP решатель использует до восьми потоков.
+You can omit `GTEST_SOURCE_DIR` if you have GoogleTest installed for the selected build configuration. The package on the test machine included only Debug libraries, so the Release build used GoogleTest sources. Set `-DBUILD_TESTING=OFF` to build without GoogleTest or Qt Test. Set `-DBUILD_GUI=OFF` to build the solver and its tests without the graphical interface. When OpenMP is available, the solver uses up to eight threads.
 
-Тесты `Viewer.Window` и `Viewer.Language` требуют графической сессии. Для запуска без них передайте CTest параметр `-LE gui`. Если задать `AEROLAB_SCREENSHOTS` путь к существующему каталогу, GUI-тесты запишут снимки окна. Три теста `Resolution/SphereGrid` выполняют полные расчёты и занимают основную часть времени.
+The `Viewer.Window` and `Viewer.Language` tests require a graphical session. Pass `-LE gui` to CTest to skip them. Set `AEROLAB_SCREENSHOTS` to an existing directory to save screenshots from the GUI tests. The three `Resolution/SphereGrid` tests run full simulations and account for most of the test time.
 
-Для сборки интерфейса нужен компонент Qt LinguistTools. Исходные строки в QML написаны на английском. После их изменения обновите русский каталог командой `cmake --build build --config Release --target update_translations` и заполните новые переводы в [qml_ru.ts](qml/translations/qml_ru.ts). При сборке Qt компилирует каталог и встраивает его в приложение.
+Building the interface requires Qt LinguistTools. The QML source strings are in English. After editing them, run `cmake --build build --config Release --target update_translations` to update the Russian catalog, then translate the new entries in [qml_ru.ts](qml/translations/qml_ru.ts). Qt compiles the catalog and embeds it in the application at build time.
 
-## Численная модель
+## Numerical model
 
-Решатель использует кинетическое уравнение с релаксацией
+The solver uses a kinetic equation with a relaxation term.
 
 ```text
 ∂fᵢ/∂t + cᵢ · ∇fᵢ = −(fᵢ − fᵢᵉᵠ) / τ
 ρ = Σᵢ fᵢ                 ρu = Σᵢ cᵢ fᵢ
 ```
 
-- Схема D3Q19 на кубической сетке восстанавливает распределения по моментам до второго порядка. Использованы [регуляризация Латта и Шопара](https://arxiv.org/abs/physics/0506157) и [локальная модель Смагоринского](https://www.openlb.net/DoxyGen/html/d7/dcf/collisionLES_8h_source.html) с константой 0,16. Для воздуха приняты плотность 1,225 кг/м³ и кинематическая вязкость 1,5·10⁻⁵ м²/с.
-- Сетка ориентирована по потоку. Размеры области равны 8L × 4L × 4L, где L — максимальный габарит. Центр тела расположен на расстоянии 3L от входа. На входе и боковых границах задаётся равновесное распределение, на выходе копируется соседний слой. Первая шестая часть шагов плавно разгоняет воздух.
-- `vtkPolyDataToImageStencil` переводит поверхность в маску. На границе тела действует отражение halfway bounce-back. Сила вычисляется по [обмену импульсом](https://cui.unige.ch/~chopard/CA/aDupuisPhD.pdf#page=95) на отражённых связях. Для перевода в ньютоны используется множитель ρ·Δx²·(U/uₗ)², где uₗ — входная скорость в единицах решётки.
-- Сила усредняется за последнюю треть шагов. σ — среднеквадратичное отклонение силы в этом интервале. Коэффициент Cᴅ = 2F/(ρU²A), где A — площадь проекции занятых ячеек поперёк потока. Re = UL/ν. Применяется фиксированная длительность расчёта без критерия установившегося течения.
-- Линии тока строятся методом средней точки по последнему полю скорости с трилинейной интерполяцией. Цвет соответствует |∇×u|L/U. Красный означает высокую завихренность, в том числе в сдвиговом слое. Для показа рециркуляции добавлены начальные точки за телом.
-- Время прохождения каждого отрезка вычисляется по скорости в его середине. Анимация показывает движение в текущем поле, включая обратное течение. Для наглядности масштаб времени условный. При увеличении входной скорости в четыре раза скорость воспроизведения удваивается.
+- **Lattice and fluid properties.** The D3Q19 scheme reconstructs distribution functions from moments up to second order on a cubic lattice. It uses [Latt and Chopard’s regularization](https://arxiv.org/abs/physics/0506157) and a [local Smagorinsky model](https://www.openlb.net/DoxyGen/html/d7/dcf/collisionLES_8h_source.html) with a constant of 0.16. Air density is 1.225 kg/m³ and kinematic viscosity is 1.5 × 10⁻⁵ m²/s.
+- **Domain and boundary conditions.** The grid aligns with the flow. The domain measures 8L × 4L × 4L, where L is the largest dimension of the body. The center of the body lies 3L downstream of the inlet. The solver imposes equilibrium distributions at the inlet and lateral boundaries and copies the adjacent layer at the outlet. The inlet speed ramps up smoothly over the first sixth of the time steps.
+- **Drag force.** `vtkPolyDataToImageStencil` converts the surface into a mask. The solver applies halfway bounce-back at the body surface and computes force from [momentum exchange](https://cui.unige.ch/~chopard/CA/aDupuisPhD.pdf#page=95) along the reflected lattice links. It converts the force to newtons using the factor ρ·Δx²·(U/uₗ)², where uₗ is the inlet speed in lattice units.
+- **Averaging and coefficients.** The solver averages drag over the final third of the time steps. σ is the standard deviation of drag over that interval. The drag coefficient is Cᴅ = 2F/(ρU²A), where A is the area of occupied cells projected onto a plane perpendicular to the flow. The Reynolds number is Re = UL/ν. Each simulation runs for a fixed number of steps without checking for steady flow.
+- **Streamlines.** The midpoint method traces streamlines through the latest velocity field using trilinear interpolation. Color represents |∇×u|L/U. Red indicates high vorticity, which can also occur in shear layers. Additional seed points behind the body reveal recirculation.
+- **Animation.** The speed at the midpoint of each segment determines its travel time. The animation follows the current velocity field, including reverse flow. Playback time is scaled for visibility. Quadrupling the inlet speed doubles the playback speed.
 
-## Чувствительность к сетке
+## Grid sensitivity
 
-Контрольный расчёт сферы диаметром 0,5 м при 12 м/с, Re = 400 000, нулевые углы. Время измерено тестами Release на этой машине.
+The reference case uses a 0.5 m diameter sphere at 12 m/s with zero azimuth and elevation, giving Re = 400,000. The table shows runtimes measured on the test machine using the Release build.
 
-| Режим | Сетка | Шаг | Сила | Cᴅ | Время |
+| Preset | Grid | Cell size | Drag force | Cᴅ | Runtime |
 |---|---|---:|---:|---:|---:|
-| Быстро | 80 × 40 × 40 | 50 мм | 16,93 Н | 0,960 | 1,6 с |
-| Средне | 112 × 56 × 56 | 35,7 мм | 14,48 Н | 0,825 | 6,4 с |
-| Детально | 160 × 80 × 80 | 25 мм | 12,23 Н | 0,702 | 32,6 с |
+| Fast | 80 × 40 × 40 | 50 mm | 16.93 N | 0.960 | 1.6 s |
+| Medium | 112 × 56 × 56 | 35.7 mm | 14.48 N | 0.825 | 6.4 s |
+| Fine | 160 × 80 × 80 | 25 mm | 12.23 N | 0.702 | 32.6 s |
 
-При удвоении разрешения сила изменилась примерно на 28 % относительно грубой сетки. Даже малое σ не гарантирует точности. Проверьте, что толщина стенок и ширина каналов составляют несколько шагов сетки. На результат влияют ступенчатая граница, ограниченные размеры области, приближения на входе и выходе и короткое время усреднения. Для инженерного применения требуются исследование сходимости и проверка на эталонных данных.
+Doubling the grid resolution reduced the predicted drag by about 28% relative to the coarse grid. A small σ alone does not guarantee accuracy. Make sure wall thicknesses and channel widths span several grid cells. The stair-step representation of the surface, finite domain size, approximate inlet and outlet conditions, and short averaging interval all affect the results. Engineering use requires a grid convergence study and validation against reference data.
