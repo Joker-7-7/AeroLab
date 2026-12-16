@@ -14,6 +14,7 @@ class FlowView : public QQuickVTKItem
     Q_PROPERTY(int progress READ progress NOTIFY statusChanged)
     Q_PROPERTY(QString error READ error NOTIFY statusChanged)
     Q_PROPERTY(QVariantMap result READ result NOTIFY statusChanged)
+    Q_PROPERTY(bool hasLines READ hasLines NOTIFY statusChanged)
 
   public:
     explicit FlowView(QQuickItem* parent = nullptr);
@@ -23,11 +24,13 @@ class FlowView : public QQuickVTKItem
     int progress() const { return progress_; }
     QString error() const { return error_; }
     QVariantMap result() const { return result_; }
+    bool hasLines() const { return snapshot_.hasLines(); }
 
     Q_INVOKABLE void simulate(int shape, const QUrl& file, double xMm, double yMm, double zMm, double speed,
                               double azimuth, double elevation, int resolution);
     Q_INVOKABLE void cancel();
-    Q_INVOKABLE void setDisplay(bool lines, bool vorticity, bool grid);
+    Q_INVOKABLE void setDisplay(bool lines, bool vorticity, bool grid, bool animated = true);
+    Q_INVOKABLE void advanceFlow(double seconds);
     Q_INVOKABLE void camera(int view);
 
   signals:
@@ -45,6 +48,8 @@ class FlowView : public QQuickVTKItem
     std::stop_source cancellation_;
     Snapshot snapshot_;
     Display display_;
+    double flowPhase_ = 0;
+    double playbackRate_ = 0;
     bool running_ = false;
     int progress_ = 0;
     int cameraView_ = 0;

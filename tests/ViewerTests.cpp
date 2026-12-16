@@ -44,6 +44,23 @@ void click(QQuickWindow* window, QQuickItem* item)
     const auto center = item->mapToScene(item->boundingRect().center());
     QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, center.toPoint());
 }
+
+void checkMotion(QQuickWindow* window, FlowView* view, bool expected)
+{
+    const auto frame = [=] {
+        const auto image = window->grabWindow();
+        const auto area = view->mapRectToScene(view->boundingRect());
+        const auto scale = image.devicePixelRatio();
+        return image.copy(QRectF(area.topLeft() * scale, area.size() * scale).toAlignedRect());
+    };
+    QTest::qWait(100); // Let the display change reach the render thread.
+    const auto first = frame();
+    ASSERT_FALSE(first.isNull());
+    QTest::qWait(150);
+    const auto second = frame();
+    ASSERT_FALSE(second.isNull());
+    EXPECT_EQ(first != second, expected);
+}
 } // namespace
 
 TEST(Viewer, Window)
@@ -71,11 +88,30 @@ TEST(Viewer, Window)
     auto* box = findItem(window->contentItem(), "shape2");
     auto* run = findItem(window->contentItem(), "runButton");
     auto* lines = findItem(window->contentItem(), "linesToggle");
-    ASSERT_TRUE(box && run && lines);
+    auto* motion = findItem(window->contentItem(), "motionToggle");
+    auto* spin = findItem(window->contentItem(), "spinToggle");
+    ASSERT_TRUE(box && run && lines && motion && spin);
+    ASSERT_TRUE(view->hasLines());
+    checkMotion(window, view, true);
+    click(window, motion);
+    checkMotion(window, view, false);
+    click(window, spin);
+    click(window, motion);
+    checkMotion(window, view, true);
+    click(window, spin);
+    EXPECT_EQ(view->progress(), 100);
+
+    auto* cube = findItem(window->contentItem(), "shape1");
+    ASSERT_NE(cube, nullptr);
+    click(window, cube);
+    ASSERT_TRUE(QTest::qWaitFor([&] { return view->progress() == 100; }, 30000));
+    checkMotion(window, view, true);
+
     click(window, box);
     ASSERT_TRUE(view->running());
     click(window, run);
     EXPECT_FALSE(view->running());
+    EXPECT_FALSE(view->hasLines());
     EXPECT_TRUE(view->result().isEmpty());
     click(window, run);
     ASSERT_TRUE(QTest::qWaitFor([&] { return view->progress() == 100; }, 30000));
@@ -92,6 +128,7 @@ TEST(Viewer, Window)
     ASSERT_TRUE(QTest::qWaitFor([&] { return view->progress() == 100; }, 30000));
     EXPECT_NEAR(view->result().value("area").toDouble(), 0.1, 1e-6);
     saveScreenshot(window, "angled");
+    checkMotion(window, view, true);
     click(window, slider);
     const auto file = QUrl::fromLocalFile(QFileInfo("examples/Nozzle.stl").absoluteFilePath());
     ASSERT_TRUE(QMetaObject::invokeMethod(window, "openStl", Q_ARG(QVariant, QVariant(file))));
@@ -102,8 +139,13 @@ TEST(Viewer, Window)
     ASSERT_NE(side, nullptr);
     click(window, side);
     saveScreenshot(window, "nozzle");
+    checkMotion(window, view, true);
     click(window, lines);
     EXPECT_FALSE(lines->property("checked").toBool());
+    EXPECT_FALSE(motion->isEnabled());
+    checkMotion(window, view, false);
+    click(window, lines);
+    checkMotion(window, view, true);
 
     // A replacement calculation can finish before events from the old job are delivered.
     view->simulate(1, {}, 500, 300, 200, 30, 0, 0, 14);
@@ -112,6 +154,8 @@ TEST(Viewer, Window)
     EXPECT_EQ(view->result().value("force").toDouble(), 0);
     EXPECT_EQ(view->result().value("steps").toInt(), 0);
     EXPECT_EQ(view->progress(), 100);
+    EXPECT_FALSE(view->hasLines());
+    checkMotion(window, view, false);
     view->simulate(3, {}, 500, 300, 200, 0, 0, 0, 10);
     ASSERT_TRUE(QTest::qWaitFor([&] { return !view->running(); }, 5000));
     EXPECT_FALSE(view->error().isEmpty());

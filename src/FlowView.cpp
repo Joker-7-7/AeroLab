@@ -1,6 +1,7 @@
 #include "FlowView.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <exception>
 #include <utility>
 
@@ -33,6 +34,7 @@ QQuickVTKItem::vtkUserData FlowView::initializeVTK(vtkRenderWindow* window)
     vtkNew<Scene> scene;
     scene->initialize(window);
     scene->show(snapshot_, display_);
+    scene->setFlowPhase(flowPhase_);
     scene->camera(cameraView_, width() / std::max(1.0, height()));
     return scene;
 }
@@ -46,11 +48,19 @@ void FlowView::camera(int view)
     });
 }
 
-void FlowView::setDisplay(bool lines, bool vorticity, bool grid)
+void FlowView::setDisplay(bool lines, bool vorticity, bool grid, bool animated)
 {
-    display_ = {lines, vorticity, grid};
+    display_ = {lines, vorticity, grid, animated};
     dispatch_async([options = display_](vtkRenderWindow*, vtkUserData data) {
         Scene::SafeDownCast(data)->setDisplay(options);
+    });
+}
+
+void FlowView::advanceFlow(double seconds)
+{
+    flowPhase_ = std::fmod(flowPhase_ + seconds * playbackRate_, 1.0);
+    dispatch_async([phase = flowPhase_](vtkRenderWindow*, vtkUserData data) {
+        Scene::SafeDownCast(data)->setFlowPhase(phase);
     });
 }
 
@@ -87,6 +97,8 @@ void FlowView::simulate(int shape, const QUrl& file, double xMm, double yMm, dou
                                   azimuth,
                                   elevation,
                                   resolution};
+    // Compress the inlet speed range for playback. Local speed ratios stay unchanged.
+    playbackRate_ = std::sqrt(std::max(0.0, speed) / 12.0);
     running_ = true;
     progress_ = 0;
     result_.clear();

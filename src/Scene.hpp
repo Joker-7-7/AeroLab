@@ -12,6 +12,8 @@ struct Snapshot
     std::shared_ptr<const flow::Surface> surface;
     std::shared_ptr<const flow::Lines> lines;
     bool flowing = false;
+
+    bool hasLines() const { return lines && !lines->empty(); }
 };
 
 struct Display
@@ -19,6 +21,7 @@ struct Display
     bool lines = true;
     bool vorticity = true;
     bool grid = true;
+    bool animated = true;
 };
 
 // This object and all of its VTK state live exclusively on the scene graph thread.
@@ -31,6 +34,7 @@ class Scene final : public vtkObject
     void initialize(vtkRenderWindow* window);
     void show(const Snapshot& snapshot, Display options);
     void setDisplay(Display options);
+    void setFlowPhase(double phase);
     void camera(int view, double aspect);
 
   private:

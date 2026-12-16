@@ -76,7 +76,8 @@ struct Domain
 struct Sample
 {
     Vec3 point;
-    double vorticity; // |curl(u)| * L / U
+    double vorticity;      // |curl(u)| * L / U
+    double travelTime = 0; // from the seed, in units of L / U
 };
 
 using Lines = std::vector<std::vector<Sample>>;

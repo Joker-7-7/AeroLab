@@ -48,7 +48,7 @@ struct Field
 
     // Interpolate at fractional lattice positions. A streamline must never
     // continue through the interior of a solid voxel.
-    bool sample(Vec3 p, Vec3& tangent, double& spin) const
+    bool sample(Vec3 p, Vec3& tangent, double& spin, double& magnitude) const
     {
         if (!(p.x >= 1 && p.y >= 1 && p.z >= 1 && p.x < d.nx - 2 && p.y < d.ny - 2 && p.z < d.nz - 2))
         {
@@ -76,7 +76,7 @@ struct Field
             }
         }
 
-        const double magnitude = norm(v);
+        magnitude = norm(v);
         if (!std::isfinite(magnitude) || !std::isfinite(spin) || !(magnitude > 0.015 * speed))
         {
             return false;
@@ -89,12 +89,13 @@ struct Field
     {
         constexpr double step = 0.32;
         Vec3 p = (seed - d.origin) * d.resolution;
+        double travelTime = 0;
         std::vector<Sample> line;
         for (int i = 0; i * step < distance * d.resolution; ++i)
         {
             Vec3 tangent, midpoint;
-            double spin = 0;
-            if (!sample(p, tangent, spin))
+            double spin = 0, magnitude = 0;
+            if (!sample(p, tangent, spin, magnitude))
             {
                 break;
             }
@@ -103,12 +104,13 @@ struct Field
             {
                 break;
             }
-            line.push_back({d.surface->frame.toWorld(local), spin});
-            if (!sample(p + tangent * (step / 2), midpoint, spin))
+            line.push_back({d.surface->frame.toWorld(local), spin, travelTime});
+            if (!sample(p + tangent * (step / 2), midpoint, spin, magnitude))
             {
                 break;
             }
             p = p + midpoint * step;
+            travelTime += (step / d.resolution) * (speed / magnitude);
             if (i > 12 &&
                 norm(d.surface->frame.toWorld(d.position(p)) - line.front().point) < step / d.resolution)
             {

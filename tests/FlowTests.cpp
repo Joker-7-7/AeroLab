@@ -219,6 +219,35 @@ TEST(Solver, EqualReynoldsNumberPreservesDragCoefficient)
     std::cout << "Rotated cube Cd = " << r.coefficient << "\n";
 }
 
+TEST(Visualization, TravelTimeUsesLocalVelocityAlongReversedFlow)
+{
+    Settings s;
+    s.azimuth = 90;
+    auto d = prepare(s);
+    std::fill(d.solid.begin(), d.solid.end(), 0);
+    std::vector<Vec3> velocity(d.solid.size());
+    for (size_t i = 0; i < velocity.size(); ++i)
+    {
+        const double x = d.position({double(i % d.nx), 0, 0}).x;
+        velocity[i] = {-s.speed * (1.0 + 0.2 * x), 0, 0};
+    }
+
+    const auto lines = trace(d, velocity, s.speed);
+    ASSERT_FALSE(lines.empty());
+    const auto& line = lines.front();
+    ASSERT_GT(line.size(), 1);
+    EXPECT_EQ(line.front().travelTime, 0);
+    for (size_t i = 1; i < line.size(); ++i)
+    {
+        // The flow frame's X axis points along world Y.
+        const auto& a = line[i - 1];
+        const auto& b = line[i];
+        ASSERT_LT(b.point.y, a.point.y);
+        const double mid = (a.point.y + b.point.y) / 2;
+        EXPECT_NEAR(b.travelTime - a.travelTime, (a.point.y - b.point.y) / (1.0 + 0.2 * mid), 1e-10);
+    }
+}
+
 TEST(Visualization, AnalyticRotationHasKnownCurl)
 {
     auto d = prepare({});

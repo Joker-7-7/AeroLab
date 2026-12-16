@@ -53,7 +53,7 @@ ApplicationWindow {
         run()
     }
     function display() {
-        view.setDisplay(lines.checked, spin.checked, grid.checked)
+        view.setDisplay(lines.checked, spin.checked, grid.checked, motion.checked)
     }
 
     Component.onCompleted: {
@@ -387,9 +387,10 @@ ApplicationWindow {
                         anchors.fill: parent
                         anchors.leftMargin: 21
                         anchors.rightMargin: 20
-                        spacing: 18
+                        spacing: width < 700 ? 10 : 18
                         Toggle { id: lines; text: "Линии тока"; objectName: "linesToggle" }
-                        Toggle { id: spin; text: "Завихренность"; enabled: lines.checked }
+                        Toggle { id: motion; text: "Анимация"; objectName: "motionToggle"; enabled: lines.checked }
+                        Toggle { id: spin; text: "Завихренность"; objectName: "spinToggle"; enabled: lines.checked }
                         Toggle { id: grid; text: "Сетка" }
                         Item { Layout.fillWidth: true }
                         RowLayout {
@@ -400,6 +401,7 @@ ApplicationWindow {
                                     required property string modelData
                                     required property int index
                                     text: modelData
+                                    horizontalPadding: root.width < 1080 ? 9 : 13
                                     highlight: root.cameraMode === index
                                     objectName: "camera" + index
                                     onClicked: {
@@ -424,6 +426,11 @@ ApplicationWindow {
                         anchors.fill: parent
                         objectName: "flowView"
                         focus: true
+                        FrameAnimation {
+                            running: view.hasLines && lines.checked && motion.checked && view.visible
+                                     && root.visible && root.visibility !== Window.Minimized
+                            onTriggered: view.advanceFlow(frameTime)
+                        }
                     }
                     Rectangle {
                         width: parent.width * view.progress / 100
@@ -641,7 +648,7 @@ ApplicationWindow {
                     "Ветер направлен вдоль +X при нулевых углах. Азимут поворачивает его к +Y, угол подъёма — к +Z. Вращение камеры не меняет расчёт.",
                     "Для STL укажите наибольший габарит в миллиметрах. Модель должна быть замкнутой. Тонкие стенки и зазоры меньше шага сетки могут исчезнуть.",
                     "Решатель LBM D3Q19 с моделью Смагоринского вычисляет поле скорости. Сила вдоль потока получена по обмену импульсом на границе и усреднена за последнюю треть расчёта. σ показывает её колебания.",
-                    "Цвет показывает безразмерный модуль ротора скорости. Красные зоны возможны и при сильном сдвиге без замкнутого вихря.",
+                    "Светлые участки движутся по потоку с учётом местной скорости. Масштаб времени условный. Цвет показывает безразмерный модуль ротора скорости. Красные зоны возможны и при сильном сдвиге без замкнутого вихря.",
                     "Это предварительная оценка. Сравните результаты на нескольких сетках. Модель не прошла инженерную валидацию и не учитывает сжимаемость воздуха."
                 ]
                 Label {

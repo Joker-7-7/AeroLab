@@ -3,6 +3,7 @@
 #include <vtkCamera.h>
 #include <vtkCellArray.h>
 #include <vtkColorTransferFunction.h>
+#include <vtkDataObject.h>
 #include <vtkFloatArray.h>
 #include <vtkLight.h>
 #include <vtkObjectFactory.h>
@@ -12,7 +13,9 @@
 #include <vtkPolyDataMapper.h>
 #include <vtkProperty.h>
 #include <vtkRenderWindow.h>
+#include <vtkShaderProperty.h>
 #include <vtkTubeFilter.h>
+#include <vtkUniforms.h>
 
 #include <algorithm>
 #include <cmath>
@@ -97,19 +100,48 @@ void makeGrid(vtkActor* actor)
     actor->PickableOff();
 }
 
+void configureFlowShader(vtkActor* actor)
+{
+    auto* shader = actor->GetShaderProperty();
+    shader->AddVertexShaderReplacement(
+        "//VTK::Color::Dec", true, "//VTK::Color::Dec\nin float travelPhase;\nout float linePhase;\n", false);
+    shader->AddVertexShaderReplacement("//VTK::Color::Impl", true,
+                                       "//VTK::Color::Impl\nlinePhase = travelPhase;\n", false);
+    shader->AddFragmentShaderReplacement("//VTK::Color::Dec", true,
+                                         "//VTK::Color::Dec\nin float linePhase;\n", false);
+    // Keep VTK's vorticity colors and lighting. A bright front fades back along the streamline.
+    shader->AddFragmentShaderReplacement("//VTK::Light::Impl", true, R"(
+        //VTK::Light::Impl
+        if (flowAnimated != 0)
+        {
+            float lag = fract(flowPhase - linePhase);
+            float pulse = smoothstep(0.0, 0.02, lag) * (1.0 - smoothstep(0.02, 0.30, lag));
+            vec3 color = gl_FragData[0].rgb * (0.68 + 0.42 * pulse);
+            gl_FragData[0].rgb = mix(color, vec3(1.0), 0.85 * pow(pulse, 4.0));
+        }
+    )",
+                                         false);
+}
+
 void makeLines(vtkActor* actor, const flow::Lines& curves)
 {
     vtkNew<vtkPoints> points;
     vtkNew<vtkCellArray> cells;
     vtkNew<vtkFloatArray> spin;
     spin->SetName("Vorticity");
+    vtkNew<vtkFloatArray> phase;
+    phase->SetName("TravelPhase");
     for (const auto& line : curves)
     {
+        // Stagger the pulses so parallel lines don't flash in sync at the inlet.
+        const double offset = std::fmod(cells->GetNumberOfCells() * std::numbers::phi, 1.0);
+        constexpr double period = 1.4; // L / U
         cells->InsertNextCell(static_cast<int>(line.size()));
         for (const auto& sample : line)
         {
             cells->InsertCellPoint(append(points, sample.point));
             spin->InsertNextValue(static_cast<float>(sample.vorticity));
+            phase->InsertNextValue(static_cast<float>(sample.travelTime / period + offset));
         }
     }
 
@@ -117,6 +149,7 @@ void makeLines(vtkActor* actor, const flow::Lines& curves)
     data->SetPoints(points);
     data->SetLines(cells);
     data->GetPointData()->SetScalars(spin);
+    data->GetPointData()->AddArray(phase);
 
     vtkNew<vtkTubeFilter> tubes;
     tubes->SetInputData(data);
@@ -131,6 +164,8 @@ void makeLines(vtkActor* actor, const flow::Lines& curves)
     colors->AddRGBPoint(3.5, 1.00, 0.35, 0.21);
     vtkNew<vtkPolyDataMapper> mapper;
     mapper->SetInputConnection(tubes->GetOutputPort());
+    mapper->MapDataArrayToVertexAttribute("travelPhase", phase->GetName(),
+                                          vtkDataObject::FIELD_ASSOCIATION_POINTS);
     mapper->SetLookupTable(colors);
     mapper->UseLookupTableScalarRangeOn();
     actor->SetMapper(mapper);
@@ -186,6 +221,7 @@ void Scene::initialize(vtkRenderWindow* window)
     light({0.6, 0.4, -0.75}, {0.55, 0.95, 1.0}, 0.95);
 
     makeGrid(grid_);
+    configureFlowShader(lines_);
     renderer_->AddActor(grid_);
     renderer_->AddActor(body_);
     renderer_->AddActor(lines_);
@@ -199,7 +235,7 @@ void Scene::show(const Snapshot& s, Display options)
         makeBody(body_, *s.surface);
         makeArrows(arrows_, s.surface->frame);
     }
-    if (s.lines && !s.lines->empty() && s.lines != snapshot_.lines)
+    if (s.hasLines() && s.lines != snapshot_.lines)
     {
         makeLines(lines_, *s.lines);
     }
@@ -211,13 +247,20 @@ void Scene::show(const Snapshot& s, Display options)
 void Scene::setDisplay(Display options)
 {
     body_->SetVisibility(snapshot_.surface != nullptr);
-    lines_->SetVisibility(options.lines && snapshot_.lines && !snapshot_.lines->empty());
+    lines_->SetVisibility(options.lines && snapshot_.hasLines());
+    lines_->GetShaderProperty()->GetFragmentCustomUniforms()->SetUniformi("flowAnimated", options.animated);
     if (auto* mapper = lines_->GetMapper())
     {
         mapper->SetScalarVisibility(options.vorticity);
     }
     arrows_->SetVisibility(options.lines && snapshot_.flowing);
     grid_->SetVisibility(options.grid);
+}
+
+void Scene::setFlowPhase(double phase)
+{
+    lines_->GetShaderProperty()->GetFragmentCustomUniforms()->SetUniformf("flowPhase",
+                                                                          static_cast<float>(phase));
 }
 
 void Scene::camera(int view, double aspect)
