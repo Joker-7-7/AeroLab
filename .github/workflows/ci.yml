@@ -1,0 +1,159 @@
+name: AeroLab CI/CD
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  windows:
+    name: Windows x64 / MSVC 2022
+    runs-on: windows-2022
+    timeout-minutes: 180
+    env:
+      CMAKE_GENERATOR: Visual Studio 17 2022
+      CMAKE_GENERATOR_PLATFORM: x64
+      QT_VERSION: '6.10.3'
+      VTK_REVISION: 7c0494a68bff379d32d6b1fbaa3d10d27a73af54 # 9.5.2
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Qt
+        uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4.5.0
+        with:
+          version: ${{ env.QT_VERSION }}
+          arch: win64_msvc2022_64
+          aqtversion: '==3.3.0'
+          extra: '--timeout 45'
+          cache: true
+
+      - name: Restore VTK
+        id: vtk
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: deps/vtk
+          key: vtk-msvc2022-x64-qt${{ env.QT_VERSION }}-${{ env.VTK_REVISION }}-${{ hashFiles('.github/ci/vtk.cmake') }}
+
+      - name: Check out VTK
+        if: steps.vtk.outputs.cache-hit != 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Kitware/VTK
+          ref: ${{ env.VTK_REVISION }}
+          path: deps/vtk-src
+          persist-credentials: false
+
+      - name: Build and install VTK
+        if: steps.vtk.outputs.cache-hit != 'true'
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          cmake -S deps/vtk-src -B deps/vtk-build -C .github/ci/vtk.cmake `
+            -DCMAKE_CONFIGURATION_TYPES=Release "-DCMAKE_PREFIX_PATH=$env:QT_ROOT_DIR" `
+            "-DCMAKE_INSTALL_PREFIX=$PWD/deps/vtk"
+          cmake --build deps/vtk-build --config Release --parallel 2
+          cmake --install deps/vtk-build --config Release
+
+      - name: Cache installed VTK
+        if: steps.vtk.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: deps/vtk
+          key: ${{ steps.vtk.outputs.cache-primary-key }}
+
+      - name: Check out GoogleTest
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: google/googletest
+          ref: 52eb8108c5bdec04579160ae17225d66034bd723 # 1.17.0
+          path: deps/googletest
+          persist-credentials: false
+
+      - name: Configure AeroLab
+        run: >-
+          cmake -S . -B build -DBUILD_GUI=ON -DBUILD_TESTING=ON
+          "-DGTEST_SOURCE_DIR=$PWD/deps/googletest"
+          "-DCMAKE_PREFIX_PATH=$env:QT_ROOT_DIR;$PWD/deps/vtk"
+
+      - name: Build AeroLab and tests
+        run: cmake --build build --config Release --parallel 2
+
+      - name: Test the solver and geometry
+        run: |
+          $env:PATH = "$PWD/deps/vtk/bin;$env:PATH"
+          ctest --test-dir build -C Release -LE gui --no-tests=error --output-on-failure --timeout 600
+
+      - name: Install AeroLab
+        run: cmake --install build --config Release --prefix "$PWD/build/AeroLab"
+
+      - name: Test the viewer with the installed runtime
+        working-directory: build
+        run: ../.github/ci/test-viewer.ps1
+
+      - name: Upload diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-diagnostics
+          path: |
+            build/Testing/Temporary/*.log
+            build/screenshots/*.png
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Package the ZIP and portable EXE
+        working-directory: build
+        run: ../.github/ci/package.ps1 -VtkDir ../deps/vtk
+
+      - name: Upload Windows ZIP
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: build/AeroLab-windows-x64.zip
+          archive: false
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload portable EXE
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: build/AeroLab-windows-x64-portable.exe
+          archive: false
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    name: Publish GitHub release
+    needs: windows
+    if: github.event_name == 'push' && github.ref_type == 'tag' && !github.event.deleted
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: AeroLab-windows-x64*
+          merge-multiple: true
+          skip-decompress: true
+
+      - name: Publish both packages and SHA-256 checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          archive=AeroLab-windows-x64.zip
+          portable=AeroLab-windows-x64-portable.exe
+          unzip -tq "$archive"
+          sha256sum "$archive" "$portable" > SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" "$archive" "$portable" SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --title "AeroLab $GITHUB_REF_NAME"

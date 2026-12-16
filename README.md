@@ -36,6 +36,17 @@ The `Viewer.Window` and `Viewer.Language` tests require a graphical session. Pas
 
 Building the interface requires Qt LinguistTools. The QML source strings are in English. After editing them, run `cmake --build build --config Release --target update_translations` to update the Russian catalog, then translate the new entries in [qml_ru.ts](qml/translations/qml_ru.ts). Qt compiles the catalog and embeds it in the application at build time.
 
+## Windows builds and releases
+
+[GitHub Actions](https://github.com/Joker-7-7/AeroLab/actions/workflows/ci.yml) builds Release x64 on pull requests, pushes to `main`, version tags and manual runs. The workflow uses MSVC 2022, Qt 6.10.3, VTK 9.5.2 and GoogleTest 1.17.0. The first run builds VTK from source. Subsequent runs reuse the cached installation while the Qt version, VTK revision and [module selection](.github/ci/vtk.cmake) stay the same.
+
+The workflow runs the core tests and both viewer tests. The viewer loads the installed Qt and VTK libraries and uses Mesa for software rendering in CI. Successful runs keep two artifacts for seven days.
+
+- `AeroLab-windows-x64-portable.exe` extracts the application to a private temporary directory on each launch and removes it on normal exit. No installation or administrator privileges are required.
+- `AeroLab-windows-x64.zip` contains the same application and the sample model. Extract the entire folder and run `AeroLab.exe`. Keep the DLLs and plugins alongside it.
+
+To publish a release, push a tag matching `vMAJOR.MINOR.PATCH`, for example `v0.1.0`. After the tests pass, the release job uploads both artifacts and `SHA256SUMS.txt` to [GitHub Releases](https://github.com/Joker-7-7/AeroLab/releases). Manual runs produce the same artifacts without publishing a release.
+
 ## Numerical model
 
 The solver uses a kinetic equation with a relaxation term.

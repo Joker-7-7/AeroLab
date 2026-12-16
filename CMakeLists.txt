@@ -52,6 +52,11 @@ if(BUILD_GUI)
     qt_add_resources(AeroLab "interface" PREFIX "/" FILES ${qml_files})
 
     if(WIN32)
+        if(MSVC)
+            set(CMAKE_INSTALL_SYSTEM_RUNTIME_DESTINATION .)
+            set(CMAKE_INSTALL_OPENMP_LIBRARIES ${OpenMP_CXX_FOUND})
+            include(InstallRequiredSystemLibraries)
+        endif()
         install(TARGETS AeroLab RUNTIME_DEPENDENCY_SET desktop_dlls RUNTIME DESTINATION .)
         install(RUNTIME_DEPENDENCY_SET desktop_dlls
             DIRECTORIES "$<TARGET_FILE_DIR:VTK::CommonCore>" "$<TARGET_FILE_DIR:Qt6::Core>"
