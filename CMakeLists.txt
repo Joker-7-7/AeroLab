@@ -72,17 +72,18 @@ if(BUILD_GUI)
                 COMMAND_ERROR_IS_FATAL ANY)")
         install(FILES examples/Nozzle.stl DESTINATION examples)
     elseif(APPLE)
+        # macdeployqt resolves @rpath dependencies from the installed executable.
+        # CMake omits in-tree prefixes like the CI build of VTK from automatic install paths.
         set_target_properties(AeroLab PROPERTIES
-            MACOSX_BUNDLE_GUI_IDENTIFIER com.joker77.aerolab
+            MACOSX_BUNDLE_GUI_IDENTIFIER io.github.joker-7-7.AeroLab
             MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION}
             MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION}
-            INSTALL_RPATH_USE_LINK_PATH TRUE)
+            INSTALL_RPATH "@executable_path/../Frameworks;$<TARGET_FILE_DIR:VTK::CommonCore>")
         install(TARGETS AeroLab BUNDLE DESTINATION .)
         install(FILES examples/Nozzle.stl DESTINATION AeroLab.app/Contents/Resources/examples)
         install(CODE "
             execute_process(COMMAND \"$<TARGET_FILE:Qt6::macdeployqt>\"
                 \"\${CMAKE_INSTALL_PREFIX}/AeroLab.app\" \"-qmldir=${CMAKE_CURRENT_SOURCE_DIR}/qml\"
-                \"-libpath=$<TARGET_FILE_DIR:VTK::CommonCore>\"
                 -always-overwrite
                 COMMAND_ERROR_IS_FATAL ANY)")
     endif()

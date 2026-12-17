@@ -121,8 +121,20 @@ void checkMotion(QQuickWindow* window, FlowView* view, bool expected)
     QSignalSpy presented(window, &QQuickWindow::frameSwapped);
     window->update();
     ASSERT_TRUE(QTest::qWaitFor([&] { return !presented.isEmpty(); }, 5000));
-    const auto first = frame();
+    auto first = frame();
     ASSERT_FALSE(first.isNull());
+    if (!expected)
+    {
+        // VTK may still have an animated frame queued when the toggle changes.
+        // Wait for the viewport to settle, then verify it stays still for another interval.
+        ASSERT_TRUE(QTest::qWaitFor([&] {
+            QTest::qWait(150);
+            const auto next = frame();
+            const bool stable = !next.isNull() && first == next;
+            first = next;
+            return stable;
+        }, 3000));
+    }
     QTest::qWait(150);
     const auto second = frame();
     ASSERT_FALSE(second.isNull());

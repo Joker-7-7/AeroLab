@@ -18,7 +18,6 @@ codesign --force --sign - "$app"
 ditto -c -k --keepParent "$app" "$archive"
 
 # Launch from the ZIP with the build-time runtime directories unavailable.
-# Restore them on exit so the VTK cache can save the original install path.
 test_dir="$(mktemp -d)"
 pid=
 cleanup() {
@@ -36,7 +35,12 @@ ditto -x -k "$archive" "$test_dir"
 app="$test_dir/AeroLab.app"
 test -r "$app/Contents/Resources/examples/Nozzle.stl"
 test "$(lipo -archs "$app/Contents/MacOS/AeroLab")" = arm64
-codesign --verify --deep --strict --verbose=2 "$app"
+codesign --verify --deep --strict "$app"
+if ! compgen -G "$app/Contents/Frameworks/libvtkCommonCore*.dylib" >/dev/null; then
+    echo "VTK is missing from the app bundle"
+    otool -L "$app/Contents/MacOS/AeroLab"
+    exit 1
+fi
 mv "$QT_ROOT_DIR" "$test_dir/qt"
 mv deps/vtk "$test_dir/vtk"
 env -u QT_PLUGIN_PATH -u QML_IMPORT_PATH -u QML2_IMPORT_PATH \
@@ -45,6 +49,7 @@ env -u QT_PLUGIN_PATH -u QML_IMPORT_PATH -u QML2_IMPORT_PATH \
 pid=$!
 sleep 8
 if ! kill -0 "$pid" 2>/dev/null; then
+    echo "AeroLab exited during the isolated launch"
     cat build/macos-launch.log
     exit 1
 fi

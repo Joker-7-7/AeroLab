@@ -242,7 +242,8 @@ jobs:
           for step in $(jq -r 'to_entries[] | select(.value.outcome == "failure") | .key' <<< "$JOB_STEPS"); do
             log="build/macos-$step.log"
             [[ -s "$log" ]] || continue
-            message="$(tail -70 "$log" | sed 's/%/%25/g' | awk '{ printf "%s%%0A", $0 }')"
+            # Keep the end of the error within the GitHub annotation limit.
+            message="$(tail -c 3900 "$log" | sed 's/%/%25/g' | awk '{ printf "%s%%0A", $0 }')"
             printf '::error title=%s::%s\n' "$log" "$message"
           done
 
