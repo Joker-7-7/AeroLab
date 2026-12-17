@@ -61,7 +61,7 @@ Building the interface requires Qt LinguistTools. The QML source strings are in 
 
 ## GitHub Actions builds and releases
 
-[GitHub Actions](https://github.com/Joker-7-7/AeroLab/actions/workflows/ci.yml) builds Release packages for Windows x64 and macOS arm64 on pull requests, pushes to `main`, version tags and manual runs. Windows uses MSVC 2022 and macOS uses Apple Clang. Both jobs use Qt 6.10.3, VTK 9.5.2 and GoogleTest 1.17.0. The first run builds VTK from source. Subsequent runs reuse the cached installation while the Qt version, VTK revision and [module selection](.github/ci/vtk.cmake) stay the same.
+[GitHub Actions](https://github.com/Joker-7-7/AeroLab/actions/workflows/ci.yml) builds Release packages for Windows x64 and macOS arm64 on pull requests, pushes to `main` or `codex/macos-arm64`, version tags and manual runs. Windows uses MSVC 2022 and macOS uses Apple Clang. Both jobs use Qt 6.10.3, VTK 9.5.2 and GoogleTest 1.17.0. The first run builds VTK from source. Subsequent runs reuse the cached installation while the Qt version, VTK revision and [module selection](.github/ci/vtk.cmake) stay the same.
 
 The workflow runs the core and GUI tests on both platforms. Windows uses Mesa for the GUI tests. On macOS the workflow also verifies the signature and launches the unpacked app with the build-time Qt and VTK directories unavailable. Successful runs keep the packages for seven days.
 
