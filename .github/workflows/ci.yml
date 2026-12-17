@@ -12,7 +12,11 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.ref == 'refs/heads/codex/macos-arm64' }}
+
+env:
+  QT_VERSION: '6.10.3'
+  VTK_REVISION: 7c0494a68bff379d32d6b1fbaa3d10d27a73af54 # 9.5.2
 
 jobs:
   windows:
@@ -22,8 +26,6 @@ jobs:
     env:
       CMAKE_GENERATOR: Visual Studio 17 2022
       CMAKE_GENERATOR_PLATFORM: x64
-      QT_VERSION: '6.10.3'
-      VTK_REVISION: 7c0494a68bff379d32d6b1fbaa3d10d27a73af54 # 9.5.2
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -134,15 +136,14 @@ jobs:
 
   macos:
     name: macOS / Apple Silicon
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 90
     defaults:
       run:
         shell: bash
     env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
       MACOSX_DEPLOYMENT_TARGET: '15.0'
-      QT_VERSION: '6.10.3'
-      VTK_REVISION: 7c0494a68bff379d32d6b1fbaa3d10d27a73af54 # 9.5.2
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -164,7 +165,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: deps/vtk
-          key: vtk-macos15-arm64-qt${{ env.QT_VERSION }}-${{ env.VTK_REVISION }}-${{ hashFiles('.github/ci/vtk.cmake') }}
+          key: vtk-macos26-arm64-qt${{ env.QT_VERSION }}-${{ env.VTK_REVISION }}-${{ hashFiles('.github/ci/vtk.cmake') }}
 
       - name: Check out VTK
         if: steps.vtk.outputs.cache-hit != 'true'
@@ -178,10 +179,12 @@ jobs:
       - name: Build and install VTK
         if: steps.vtk.outputs.cache-hit != 'true'
         run: |
+          mkdir -p build
           cmake -S deps/vtk-src -B deps/vtk-build -G Ninja -C .github/ci/vtk.cmake \
             -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64 \
-            -DCMAKE_PREFIX_PATH="$QT_ROOT_DIR" -DCMAKE_INSTALL_PREFIX="$PWD/deps/vtk"
-          cmake --build deps/vtk-build --parallel 3
+            -DCMAKE_PREFIX_PATH="$QT_ROOT_DIR" -DCMAKE_INSTALL_PREFIX="$PWD/deps/vtk" \
+            2>&1 | tee build/macos-vtk.log
+          cmake --build deps/vtk-build --parallel 3 2>&1 | tee -a build/macos-vtk.log
           cmake --install deps/vtk-build
 
       - name: Cache installed VTK
@@ -200,9 +203,6 @@ jobs:
           persist-credentials: false
 
       - name: Build AeroLab and tests
-        # The macOS 15 image defaults to Xcode 16, where std::stop_token is experimental.
-        env:
-          DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
         run: |
           mkdir -p build
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
@@ -229,7 +229,8 @@ jobs:
       - name: Report macOS diagnostics
         if: failure()
         run: |
-          for log in build/macos-package.log build/macos-viewer.log build/macos-solver.log build/macos-build.log; do
+          for log in build/macos-package.log build/macos-viewer.log build/macos-solver.log \
+            build/macos-build.log build/macos-vtk.log; do
             if [[ -s "$log" ]]; then
               message="$(tail -70 "$log" | sed 's/%/%25/g' | awk '{ printf "%s%%0A", $0 }')"
               printf '::error title=%s::%s\n' "$log" "$message"
