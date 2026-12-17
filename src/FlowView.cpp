@@ -1,8 +1,13 @@
 #include "FlowView.hpp"
 
+#include <QLocale>
+#include <QSaveFile>
+#include <QTextStream>
+
 #include <algorithm>
 #include <cmath>
 #include <exception>
+#include <limits>
 #include <utility>
 
 FlowView::FlowView(QQuickItem* parent) : QQuickVTKItem(parent)
@@ -87,9 +92,35 @@ void FlowView::cancel()
     running_ = false;
     progress_ = 0;
     result_.clear();
+    forceHistory_.clear();
     error_.clear();
     present({snapshot_.surface, {}, false});
     emit statusChanged();
+}
+
+bool FlowView::saveForceHistory(const QUrl& file) const
+{
+    if (forceHistory_.empty() || !file.isLocalFile())
+    {
+        return false;
+    }
+    QSaveFile output(file.toLocalFile());
+    if (!output.open(QIODevice::WriteOnly))
+    {
+        return false;
+    }
+    QTextStream csv(&output);
+    csv.setLocale(QLocale::c());
+    csv.setRealNumberPrecision(std::numeric_limits<double>::max_digits10);
+    csv << "sample,time_s,drag_N,side_force_N,lift_N,in_average\n";
+    int number = 0;
+    for (const auto& sample : forceHistory_)
+    {
+        csv << ++number << ',' << sample.time << ',' << sample.drag << ',' << sample.sideForce << ','
+            << sample.lift << ',' << int(sample.inAverage) << '\n';
+    }
+    csv.flush();
+    return csv.status() == QTextStream::Ok && output.commit();
 }
 
 void FlowView::simulate(int shape, const QUrl& file, double xMm, double yMm, double zMm, double speed,
@@ -111,6 +142,7 @@ void FlowView::simulate(int shape, const QUrl& file, double xMm, double yMm, dou
     running_ = true;
     progress_ = 0;
     result_.clear();
+    forceHistory_.clear();
     error_.clear();
     present({});
     emit statusChanged();
@@ -124,7 +156,7 @@ void FlowView::calculate(const flow::Settings& settings, std::stop_token stop)
     const auto post = [this, stop](auto fn) {
         QMetaObject::invokeMethod(
             this,
-            [this, stop, update = std::move(fn)] {
+            [this, stop, update = std::move(fn)]() mutable {
                 if (!stop.stop_requested())
                 {
                     update();
@@ -158,7 +190,7 @@ void FlowView::calculate(const flow::Settings& settings, std::stop_token stop)
                 }
             });
         };
-        const auto r = flow::solve(d, settings.speed, stop, progress);
+        auto r = flow::solve(d, settings.speed, stop, progress);
         if (stop.stop_requested())
         {
             return;
@@ -202,6 +234,7 @@ void FlowView::calculate(const flow::Settings& settings, std::stop_token stop)
                            {"re", r.reynolds},
                            {"rms", r.fluctuation},
                            {"steps", r.steps},
+                           {"forceSamples", static_cast<int>(r.forceHistory.size())},
                            {"cells", static_cast<int>(d.nodeCount())}};
         if (r.liftCoefficient && r.sideCoefficient)
         {
@@ -219,9 +252,10 @@ void FlowView::calculate(const flow::Settings& settings, std::stop_token stop)
             values.insert("cpMin", *cpMin);
             values.insert("cpMax", *cpMax);
         }
-        post([this, state, values] {
+        post([this, state, values, history = std::move(r.forceHistory)]() mutable {
             present(state);
             result_ = values;
+            forceHistory_ = std::move(history);
             progress_ = 100;
             running_ = false;
         });

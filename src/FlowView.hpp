@@ -38,6 +38,7 @@ class FlowView : public QQuickVTKItem
     Q_INVOKABLE void simulate(int shape, const QUrl& file, double xMm, double yMm, double zMm, double speed,
                               double azimuth, double elevation, int resolution, bool refine = false);
     Q_INVOKABLE void cancel();
+    Q_INVOKABLE bool saveForceHistory(const QUrl& file) const;
     Q_INVOKABLE void setDisplay(bool lines, LineColor color, bool grid, bool animated = true,
                                 bool forces = true, bool resultant = false);
     Q_INVOKABLE void advanceFlow(double seconds);
@@ -65,4 +66,5 @@ class FlowView : public QQuickVTKItem
     int cameraView_ = 0;
     QString error_;
     QVariantMap result_;
+    std::vector<flow::ForceSample> forceHistory_;
 };

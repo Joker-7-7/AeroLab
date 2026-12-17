@@ -1,6 +1,7 @@
 #include "FlowView.hpp"
 
 #include <gtest/gtest.h>
+#include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QLocale>
@@ -54,6 +55,45 @@ void click(QQuickWindow* window, QQuickItem* item)
 {
     const auto center = item->mapToScene(item->boundingRect().center());
     QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, center.toPoint());
+}
+
+void checkForceHistory(FlowView* view, const QUrl& file, int ratio)
+{
+    const auto result = view->result();
+    const int steps = result.value("steps").toInt();
+    ASSERT_EQ(result.value("forceSamples").toInt(), ratio * steps);
+    ASSERT_TRUE(view->saveForceHistory(file));
+    QFile csv(file.toLocalFile());
+    ASSERT_TRUE(csv.open(QIODevice::ReadOnly));
+    ASSERT_EQ(csv.readLine().trimmed(), "sample,time_s,drag_N,side_force_N,lift_N,in_average");
+    int rows = 0, averaged = 0;
+    double previousTime = 0;
+    flow::Vec3 sum;
+    while (!csv.atEnd())
+    {
+        const auto fields = csv.readLine().trimmed().split(',');
+        ASSERT_EQ(fields.size(), 6);
+        ++rows;
+        ASSERT_EQ(fields[0].toInt(), rows);
+        const double time = fields[1].toDouble();
+        ASSERT_GT(time, previousTime);
+        previousTime = time;
+        if (fields[5] == "1")
+        {
+            ++averaged;
+            sum = sum + flow::Vec3{fields[2].toDouble(), fields[3].toDouble(), fields[4].toDouble()};
+        }
+        else
+        {
+            ASSERT_EQ(fields[5], "0");
+        }
+    }
+    EXPECT_EQ(rows, ratio * steps);
+    ASSERT_GT(averaged, 0);
+    EXPECT_EQ(averaged, ratio * 2 * (steps / 6));
+    EXPECT_NEAR(sum.x / averaged, result.value("force").toDouble(), 1e-10);
+    EXPECT_NEAR(sum.y / averaged, result.value("sideForce").toDouble(), 1e-10);
+    EXPECT_NEAR(sum.z / averaged, result.value("lift").toDouble(), 1e-10);
 }
 
 QImage modelImage(QQuickWindow* window, FlowView* view)
@@ -173,7 +213,9 @@ TEST(Viewer, Language)
         auto* lift = findItem(window->contentItem(), "liftMetric");
         auto* vectors = findItem(window->contentItem(), "forcesToggle");
         auto* refinement = findItem(window->contentItem(), "refinementToggle");
-        ASSERT_TRUE(range && cpRange && area && lift && vectors && refinement);
+        auto* history = findItem(window->contentItem(), "saveForceHistory");
+        ASSERT_TRUE(range && cpRange && area && lift && vectors && refinement && history);
+        EXPECT_EQ(history->property("text").toString(), "Force history · CSV");
         EXPECT_EQ(refinement->property("text").toString(), "Local refinement ×2");
         EXPECT_EQ(vectors->property("text").toString(), "Forces");
         EXPECT_EQ(lift->property("title").toString(), "Lift");
@@ -187,6 +229,7 @@ TEST(Viewer, Language)
         EXPECT_EQ(lift->property("title").toString(), "Подъёмная сила");
         EXPECT_EQ(vectors->property("text").toString(), "Силы");
         EXPECT_EQ(refinement->property("text").toString(), "Локальное сгущение ×2");
+        EXPECT_EQ(history->property("text").toString(), "История сил · CSV");
         EXPECT_EQ(area->property("text").toString(), "0,25");
         EXPECT_DOUBLE_EQ(area->property("value").toDouble(), 0.25);
         EXPECT_TRUE(range->property("text").toString().startsWith("Статическое давление"));
@@ -251,6 +294,14 @@ TEST(Viewer, Window)
     EXPECT_LT(view->result().value("pressureMin").toDouble(), 0);
     EXPECT_GT(view->result().value("pressureMax").toDouble(), 0);
     saveScreenshot(window, "sphere");
+
+    auto* history = findItem(window->contentItem(), "saveForceHistory");
+    ASSERT_TRUE(history && history->isEnabled());
+    QTemporaryDir directory;
+    ASSERT_TRUE(directory.isValid());
+    const auto csv = QUrl::fromLocalFile(directory.filePath("силы.csv"));
+    EXPECT_FALSE(view->saveForceHistory(QUrl::fromLocalFile(directory.path())));
+    EXPECT_FALSE(view->saveForceHistory(QUrl{}));
 
     auto* box = findItem(window->contentItem(), "shape2");
     auto* run = findItem(window->contentItem(), "runButton");
@@ -321,6 +372,8 @@ TEST(Viewer, Window)
     EXPECT_FALSE(view->running());
     EXPECT_FALSE(view->hasLines());
     EXPECT_TRUE(view->result().isEmpty());
+    EXPECT_FALSE(history->isEnabled());
+    EXPECT_FALSE(view->saveForceHistory(csv));
     click(window, run);
     ASSERT_TRUE(QTest::qWaitFor([&] { return view->progress() == 100; }, 30000));
     EXPECT_NEAR(view->result().value("area").toDouble(), 0.06, 1e-6);
@@ -345,6 +398,7 @@ TEST(Viewer, Window)
     ASSERT_GT(drag, 0);
     EXPECT_GT(lift, 0);
     EXPECT_GT(sideForce, 0);
+    checkForceHistory(view, csv, 1);
     EXPECT_NEAR(forces.value("liftToDrag").toDouble(), lift / drag, 1e-10);
     EXPECT_NEAR(forces.value("resultant").toDouble(), std::hypot(drag, sideForce, lift), 1e-10);
 
@@ -417,6 +471,7 @@ TEST(Viewer, Window)
     EXPECT_LT(view->result().value("pressureMin").toDouble(), 0);
     EXPECT_GT(view->result().value("pressureMax").toDouble(), 0);
     EXPECT_GT(view->result().value("force").toDouble(), 0);
+    checkForceHistory(view, csv, 2);
     auto* side = findItem(window->contentItem(), "camera1");
     ASSERT_NE(side, nullptr);
     click(window, side);
@@ -458,6 +513,9 @@ TEST(Viewer, Window)
     EXPECT_TRUE(cpRange->property("text").toString().endsWith("—"));
     EXPECT_FALSE(legend->isVisible());
     EXPECT_EQ(view->result().value("steps").toInt(), 0);
+    EXPECT_EQ(view->result().value("forceSamples").toInt(), 0);
+    EXPECT_FALSE(history->isEnabled());
+    EXPECT_FALSE(view->saveForceHistory(csv));
     EXPECT_EQ(view->progress(), 100);
     EXPECT_FALSE(view->hasLines());
     checkMotion(window, view, false);

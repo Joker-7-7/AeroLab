@@ -20,6 +20,18 @@ Use **Русский** or **English** in the top bar to switch the interface lan
 8. Leave **Reference area** blank to use the current projected area for Cd, Cl and Cy. For comparisons across angles, enter a fixed area in m², such as the wing planform area. Editing this field updates all three displayed coefficients without running the solver again. The forces, L/D and reported projected area stay the same. Clear the field to restore automatic normalization.
 9. **Forces** shows the mean drag (red), lift (green) and side force (blue) on the model. **Total** independently shows their vector sum (yellow). The legend gives values in newtons. All arrows share one scale per run and start at the center of the bounding box for illustration. Their origin does not indicate the center of pressure. Zero forces have no arrow. If only one component is nonzero, **Total** turns its arrow yellow. Rotate the view to separate arrows that overlap in projection.
 10. Under **Grid resolution**, enable **Local refinement ×2** to halve the cell size around the model, inside channels and in the near wake. Fast, Medium and Fine then resolve 20, 28 and 40 cells per model length near the body. The option is off by default. It takes more time and memory than the same preset with a uniform grid.
+11. After a run, click **Force history · CSV** to save the time series before starting another simulation. AeroLab keeps the current run in memory. Starting a new run or cancelling clears the history. At zero speed the solver takes no steps and the button stays disabled.
+
+### Force history
+
+The solver records all wall steps, including the initial ramp, in `flow::Result::forceHistory`. A uniform grid records one sample per displayed step. Local refinement records two consecutive fine samples per base step. The CSV uses commas between fields and a decimal point in either interface language.
+
+| Column | Meaning |
+|---|---|
+| `sample` | Sequential sample number, starting at 1 |
+| `time_s` | Simulation time in seconds at the end of the wall step |
+| `drag_N`, `side_force_N`, `lift_N` | Signed forces in newtons along the flow, lateral and up axes |
+| `in_average` | 1 for the samples used in the displayed force means and drag standard deviation, 0 otherwise |
 
 ## Building and testing
 

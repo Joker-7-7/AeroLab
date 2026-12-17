@@ -113,6 +113,15 @@ struct Sample
 
 using Lines = std::vector<std::vector<Sample>>;
 
+struct ForceSample
+{
+    double time;      // Physical simulation time at the end of the wall step, s
+    double drag;      // N, along incoming velocity
+    double sideForce; // N, along Frame::lateral
+    double lift;      // N, along Frame::up
+    bool inAverage;   // Included in the reported means and drag fluctuation
+};
+
 struct Result
 {
     double drag = 0;        // N, along incoming velocity
@@ -131,6 +140,8 @@ struct Result
     std::optional<double> liftCoefficient;
     std::optional<double> sideCoefficient;
     std::optional<double> liftToDrag; // ratio of mean forces, undefined at zero drag
+    // One sample per wall step, including both substeps when the grid is refined.
+    std::vector<ForceSample> forceHistory;
 
     // Applies to both grid nodes and interpolated gauge pressures on streamlines.
     std::optional<double> pressureCoefficient(double gaugePressure) const
@@ -146,7 +157,7 @@ struct Result
 // The optional preview is only valid for the duration of the callback.
 using Progress = std::function<void(int percent, const std::vector<Vec3>* preview)>;
 Domain prepare(const Settings& settings);
-// Synchronous. Cancellation returns empty velocity and pressure fields.
+// Synchronous. Cancellation returns empty velocity, pressure and force history.
 Result solve(const Domain& domain, double speed, std::stop_token stop = {}, Progress report = {});
 Lines trace(const Domain& domain, const std::vector<Vec3>& velocity, double speed,
             const std::vector<double>& pressure = {});

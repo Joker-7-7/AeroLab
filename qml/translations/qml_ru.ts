@@ -123,8 +123,24 @@
         <translation>Загрузить замкнутую 3D-модель</translation>
     </message>
     <message>
+        <source>Save force history</source>
+        <translation>Сохранить историю сил</translation>
+    </message>
+    <message>
+        <source>Could not save the force history. Check that the file is writable.</source>
+        <translation>Не удалось сохранить историю сил. Проверьте, доступен ли файл для записи.</translation>
+    </message>
+    <message>
         <source>mm</source>
         <translation>мм</translation>
+    </message>
+    <message>
+        <source>Force history</source>
+        <translation>История сил</translation>
+    </message>
+    <message>
+        <source>Save %1 samples of drag, side force and lift over time.</source>
+        <translation>Сохранить отсчёты сопротивления, боковой и подъёмной сил во времени. Всего отсчётов — %1.</translation>
     </message>
     <message>
         <source>About the simulation</source>

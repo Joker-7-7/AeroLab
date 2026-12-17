@@ -234,7 +234,7 @@ struct Level
         }
     }
 
-    Vec3 advance(float acceleration, bool measure, bool outer)
+    Vec3 advance(float acceleration, bool outer)
     {
         // Interpolated bounce-back. Write reflected values into unused solid slots
         // before streaming, so each fluid site can pull all its populations unconditionally.
@@ -249,13 +249,10 @@ struct Level
             {
                 const auto& link = links[i++];
                 const double momentum = link.reflect(current, rest);
-                if (measure)
-                {
-                    const auto c = directions[link.outgoing];
-                    impulse.x += momentum * c.x;
-                    impulse.y += momentum * c.y;
-                    impulse.z += momentum * c.z;
-                }
+                const auto c = directions[link.outgoing];
+                impulse.x += momentum * c.x;
+                impulse.y += momentum * c.y;
+                impulse.z += momentum * c.z;
             } while (i < links.size() && links[i].fluid == fluid);
             current[fluid][0] = static_cast<float>(rest);
         }
@@ -410,9 +407,11 @@ Result solve(const Domain& d, double speed, std::stop_token stop, Progress repor
     const float inlet = static_cast<float>(std::min(0.055, 0.12 * result.reynolds / wallResolution));
     const float tau = static_cast<float>(0.5 + 3 * inlet * d.resolution / result.reynolds);
     const double velocityUnit = speed / inlet;
+    const double wallStepTime = dx / velocityUnit;
     const double forceUnit = airDensity * dx * dx * velocityUnit * velocityUnit;
     const int steps = static_cast<int>(std::ceil(6.0 * d.resolution / std::max(0.015f, inlet)));
     const int averaging = 2 * (steps / 6);
+    result.forceHistory.reserve(ratio * steps);
 
     Level base(d, tau, d.fine ? &*d.fine : nullptr);
     std::optional<Level> fine;
@@ -464,28 +463,35 @@ Result solve(const Domain& d, double speed, std::stop_token stop, Progress repor
             }
         }
 
-        const bool measure = step > steps - averaging;
-        const auto accumulate = [&](Vec3 impulse) {
-            sum = sum + impulse;
-            sumSquaredDrag += impulse.x * impulse.x;
+        const auto recordForce = [&](Vec3 impulse) {
+            const double time = (result.forceHistory.size() + 1) * wallStepTime;
+            const auto force = impulse * forceUnit;
+            const bool inAverage = step > steps - averaging;
+            result.forceHistory.push_back({time, force.x, force.y, force.z, inAverage});
+            // Preserve the original averaging window and accumulation in lattice units.
+            if (inAverage)
+            {
+                sum = sum + impulse;
+                sumSquaredDrag += impulse.x * impulse.x;
+            }
         };
-        const auto impulse = base.advance(acceleration, measure && !fine, true);
+        const auto impulse = base.advance(acceleration, true);
         if (fine)
         {
             // Coarse prediction, fine subcycling, then synchronize both levels at t + dt.
-            accumulate(fine->advance(0.5f * acceleration, measure, false));
+            recordForce(fine->advance(0.5f * acceleration, false));
             if (stop.stop_requested())
             {
                 return {};
             }
             coupling->fillGhosts(base.current, fine->current, fine->next);
-            accumulate(fine->advance(0.5f * acceleration, measure, false));
+            recordForce(fine->advance(0.5f * acceleration, false));
             coupling->restrictToCoarse(fine->current, base.current);
             coupling->fillGhosts(base.current, fine->current);
         }
         else
         {
-            accumulate(impulse);
+            recordForce(impulse);
         }
 
         const int percent = 100 * step / steps;

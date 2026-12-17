@@ -97,6 +97,21 @@ ApplicationWindow {
         nameFilters: ["STL (*.stl *.STL)"]
         onAccepted: root.openStl(selectedFile)
     }
+    FileDialog {
+        id: historyDialog
+        title: qsTr("Save force history")
+        fileMode: FileDialog.SaveFile
+        nameFilters: ["CSV (*.csv)"]
+        defaultSuffix: "csv"
+        onAccepted: {
+            if (!view.saveForceHistory(selectedFile)) historyError.open()
+        }
+    }
+    MessageDialog {
+        id: historyError
+        title: qsTr("Save force history")
+        text: qsTr("Could not save the force history. Check that the file is writable.")
+    }
 
     component Rule: Rectangle {
         Layout.fillWidth: true
@@ -277,6 +292,17 @@ ApplicationWindow {
                 Rectangle { Layout.leftMargin: 9; Layout.rightMargin: 9; width: 1; height: 23; color: "#334355" }
                 Label { text: qsTr("Wind tunnel"); color: "#a9bace"; font.pixelSize: 15 }
                 Item { Layout.fillWidth: true }
+                Action {
+                    objectName: "saveForceHistory"
+                    text: qsTr("Force history") + " · CSV"
+                    enabled: root.ready && root.numbers.forceSamples > 0
+                    opacity: enabled ? 1 : 0.48
+                    ToolTip.visible: hovered && enabled
+                    ToolTip.delay: 500
+                    ToolTip.text: qsTr("Save %1 samples of drag, side force and lift over time.")
+                        .arg(root.numbers.forceSamples || 0)
+                    onClicked: historyDialog.open()
+                }
                 RowLayout {
                     spacing: 4
                     Repeater {

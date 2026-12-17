@@ -142,6 +142,7 @@ TEST(Solver, ZeroAndInvalidSpeed)
     EXPECT_EQ(result.dynamicPressure, 0);
     EXPECT_FALSE(result.pressureCoefficient(0).has_value());
     EXPECT_EQ(result.steps, 0);
+    EXPECT_TRUE(result.forceHistory.empty());
     ASSERT_EQ(result.pressure.size(), d.solid.size());
     EXPECT_TRUE(std::all_of(result.pressure.begin(), result.pressure.end(), [](double p) { return p == 0; }));
     EXPECT_TRUE(trace(d, result.velocity, 0).empty());
@@ -414,10 +415,65 @@ TEST(Solver, CancellationDoesNotPublishPartialResult)
     EXPECT_TRUE(stop.stop_requested());
     EXPECT_TRUE(result.velocity.empty());
     EXPECT_TRUE(result.pressure.empty());
+    EXPECT_TRUE(result.forceHistory.empty());
     EXPECT_FALSE(result.liftCoefficient);
     EXPECT_FALSE(result.sideCoefficient);
     EXPECT_FALSE(result.liftToDrag);
     EXPECT_FALSE(result.pressureCoefficient(0).has_value());
+}
+
+TEST(Solver, ForceHistoryCoversStartupAndReproducesReportedLoads)
+{
+    Settings s;
+    s.shape = Shape::Box;
+    s.azimuth = 25;
+    s.elevation = 15;
+    s.resolution = 6;
+    for (bool refine : {false, true})
+    {
+        SCOPED_TRACE(refine);
+        s.refine = refine;
+        const auto d = prepare(s);
+        const auto r = solve(d, s.speed);
+        const int ratio = refine ? 2 : 1;
+        const int count = ratio * r.steps;
+        const int averaged = ratio * 2 * (r.steps / 6);
+        const double dt = d.length * 0.055f / (s.speed * ratio * s.resolution);
+        ASSERT_GT(averaged, 0);
+        ASSERT_EQ(r.forceHistory.size(), count);
+        Vec3 sum;
+        double squaredDeviation = 0;
+        bool startupDrag = false;
+        bool distinctSubsteps = false;
+        for (int i = 0; i < count; ++i)
+        {
+            const auto& sample = r.forceHistory[i];
+            ASSERT_NEAR(sample.time, (i + 1) * dt, 1e-12);
+            ASSERT_EQ(sample.inAverage, i >= count - averaged);
+            ASSERT_TRUE(std::isfinite(sample.drag) && std::isfinite(sample.sideForce) &&
+                        std::isfinite(sample.lift));
+            if (refine && i % 2 && sample.drag != r.forceHistory[i - 1].drag)
+            {
+                distinctSubsteps = true;
+            }
+            if (sample.inAverage)
+            {
+                sum = sum + Vec3{sample.drag, sample.sideForce, sample.lift};
+                const double deviation = sample.drag - r.drag;
+                squaredDeviation += deviation * deviation;
+            }
+            else if (i < count / 6 && std::abs(sample.drag) > 1e-6)
+            {
+                startupDrag = true;
+            }
+        }
+        EXPECT_TRUE(startupDrag);
+        EXPECT_TRUE(!refine || distinctSubsteps);
+        EXPECT_NEAR(sum.x / averaged, r.drag, 1e-10);
+        EXPECT_NEAR(sum.y / averaged, r.sideForce, 1e-10);
+        EXPECT_NEAR(sum.z / averaged, r.lift, 1e-10);
+        EXPECT_NEAR(std::sqrt(squaredDeviation / averaged), r.fluctuation, 1e-10);
+    }
 }
 
 TEST(Solver, UniformFlowHasNoDragOrVorticity)
@@ -471,6 +527,7 @@ TEST(Refinement, PreservesFreeStreamAndHandlesCancellation)
     ASSERT_TRUE(stop.stop_requested());
     EXPECT_TRUE(cancelled.velocity.empty());
     EXPECT_TRUE(cancelled.pressure.empty());
+    EXPECT_TRUE(cancelled.forceHistory.empty());
 
     std::ranges::fill(d.solid, 0);
     std::ranges::fill(d.fine->solid, 0);
