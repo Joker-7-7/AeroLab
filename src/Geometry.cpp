@@ -1,4 +1,5 @@
 #include "Flow.hpp"
+#include "Lattice.hpp"
 
 #include <vtkCellArray.h>
 #include <vtkCleanPolyData.h>
@@ -6,6 +7,7 @@
 #include <vtkDataArray.h>
 #include <vtkErrorCode.h>
 #include <vtkFeatureEdges.h>
+#include <vtkGenericCell.h>
 #include <vtkImageStencilData.h>
 #include <vtkNew.h>
 #include <vtkPointData.h>
@@ -15,6 +17,7 @@
 #include <vtkSTLReader.h>
 #include <vtkSmartPointer.h>
 #include <vtkSphereSource.h>
+#include <vtkStaticCellLocator.h>
 #include <vtkTriangleFilter.h>
 
 #include <algorithm>
@@ -190,6 +193,92 @@ std::shared_ptr<Surface> extractSurface(vtkPolyData* mesh, Frame frame)
     }
     return surface;
 }
+
+double projectedArea(const Settings& s, Vec3 axis, vtkPolyData* mesh)
+{
+    const double length = s.size.x;
+    if (s.shape == Shape::Cube || s.shape == Shape::Box)
+    {
+        const auto size = s.shape == Shape::Cube ? Vec3{length, length, length} : s.size;
+        return std::abs(axis.x) * size.y * size.z + std::abs(axis.y) * size.x * size.z +
+               std::abs(axis.z) * size.x * size.y;
+    }
+
+    // Sample the STL silhouette independently of the flow grid. The stencil stores x intervals,
+    // so overlapping parts count just once and open channels remain holes in the projection.
+    constexpr int samples = 512;
+    double bounds[6];
+    mesh->GetBounds(bounds);
+    const double dx = (bounds[1] - bounds[0]) / samples;
+    const double dy = (bounds[3] - bounds[2]) / samples;
+    const double dz = (bounds[5] - bounds[4]) / samples;
+    vtkNew<vtkPolyDataToImageStencil> stencil;
+    stencil->SetInputData(mesh);
+    stencil->SetOutputOrigin(bounds[0] + dx / 2, bounds[2] + dy / 2, bounds[4] + dz / 2);
+    stencil->SetOutputSpacing(dx, dy, dz);
+    stencil->SetOutputWholeExtent(0, samples - 1, 0, samples - 1, 0, samples - 1);
+    stencil->Update();
+    int covered = 0;
+    for (int z = 0; z < samples; ++z)
+    {
+        for (int y = 0; y < samples; ++y)
+        {
+            int from, to, iter = 0;
+            if (stencil->GetOutput()->GetNextExtent(from, to, 0, samples - 1, y, z, iter) && from <= to)
+            {
+                ++covered;
+            }
+        }
+    }
+    return covered * dy * dz * length * length;
+}
+
+void prepareSphere(Domain& d)
+{
+    // Keep the sphere independent of the orientation and tessellation of the render mesh.
+    // Half-integer node coordinates are exact in lattice units.
+    const auto position = [&](int i) {
+        return Vec3{i % d.nx + 0.5 - 3 * d.resolution, i / d.nx % d.ny + 0.5 - 2 * d.resolution,
+                    i / (d.nx * d.ny) + 0.5 - 2 * d.resolution};
+    };
+    const double radiusSquared = 0.25 * d.resolution * d.resolution;
+    for (int i = 0; i < static_cast<int>(d.solid.size()); ++i)
+    {
+        const auto p = position(i);
+        d.solid[i] = p.dot(p) < radiusSquared;
+    }
+    d.area = std::numbers::pi * d.length * d.length / 4;
+    lattice::forEachWallLink(d, [&](int wall, int fluid, int q) {
+        // First root of |p + t*v|^2 = r^2, including diagonal links.
+        const auto p = position(fluid), v = position(wall) - p;
+        const double a = v.dot(v), b = p.dot(v), c = p.dot(p) - radiusSquared;
+        d.wallCuts.push_back({wall, q, (-b - std::sqrt(b * b - a * c)) / a});
+    });
+}
+
+void findWallCuts(Domain& d, vtkPolyData* mesh)
+{
+    // Both endpoints and the mesh are in the flow frame, in reference lengths.
+    vtkNew<vtkStaticCellLocator> locator;
+    locator->SetDataSet(mesh);
+    locator->BuildLocator();
+    vtkNew<vtkGenericCell> cell;
+    const auto position = [&](int i) {
+        return d.position({double(i % d.nx), double(i / d.nx % d.ny), double(i / (d.nx * d.ny))});
+    };
+    lattice::forEachWallLink(d, [&](int wall, int fluid, int q) {
+        const auto a = position(fluid), b = position(wall);
+        const double start[] = {a.x, a.y, a.z}, end[] = {b.x, b.y, b.z};
+        double fraction, point[3], coords[3];
+        int subId;
+        vtkIdType cellId;
+        if (locator->IntersectWithLine(start, end, 1e-9, fraction, point, coords, subId, cellId, cell) &&
+            fraction > 0 && fraction <= 1)
+        {
+            d.wallCuts.push_back({wall, q, fraction});
+        }
+    });
+}
 } // namespace
 
 void Domain::validate() const
@@ -260,7 +349,15 @@ Domain prepare(const Settings& s)
              length,
              0,
              {},
-             extractSurface(mesh, frame)};
+             extractSurface(mesh, frame),
+             {}};
+    d.solid.resize(d.nx * d.ny * d.nz);
+    if (s.shape == Shape::Sphere)
+    {
+        prepareSphere(d);
+        return d;
+    }
+
     // Align the lattice with the inlet so even vertical wind has the same boundary conditions.
     for (vtkIdType i = 0; i < points->GetNumberOfPoints(); ++i)
     {
@@ -278,8 +375,6 @@ Domain prepare(const Settings& s)
     stencil->SetOutputWholeExtent(0, d.nx - 1, 0, d.ny - 1, 0, d.nz - 1);
     stencil->Update();
 
-    d.solid.resize(d.nx * d.ny * d.nz);
-    int projected = 0;
     for (int z = 0; z < d.nz; ++z)
     {
         for (int y = 0; y < d.ny; ++y)
@@ -292,15 +387,15 @@ Domain prepare(const Settings& s)
                     std::fill_n(d.solid.begin() + d.index(from, y, z), to - from + 1, 1);
                 }
             }
-            const auto row = d.solid.begin() + d.index(0, y, z);
-            projected += std::find(row, row + d.nx, 1) != row + d.nx;
         }
     }
-    if (!projected)
+    if (std::none_of(d.solid.begin(), d.solid.end(), [](auto cell) { return cell != 0; }))
     {
         throw std::runtime_error("UnresolvedShape");
     }
-    d.area = projected * (length * h) * (length * h);
+    d.area = projectedArea(s, frame.axial, mesh);
+    d.validate();
+    findWallCuts(d, mesh);
     return d;
 }
 } // namespace flow

@@ -1,4 +1,5 @@
 #include "Flow.hpp"
+#include "Lattice.hpp"
 
 #include <gtest/gtest.h>
 
@@ -9,6 +10,7 @@
 #include <fstream>
 #include <iostream>
 #include <limits>
+#include <numbers>
 
 using namespace flow;
 
@@ -29,6 +31,42 @@ TEST(Geometry, ProjectedAreaTracksDirection)
     const auto down = prepare(s);
     EXPECT_NEAR(down.area, 0.6, 1e-8);
     EXPECT_NEAR(down.surface->frame.axial.z, -1, 1e-8);
+
+    s.azimuth = 30;
+    s.elevation = 0;
+    const auto rotated = prepare(s);
+    EXPECT_NEAR(rotated.area, 0.24 * std::sqrt(3.0) / 2 + 0.4 / 2, 1e-10);
+    ASSERT_FALSE(rotated.wallCuts.empty());
+    size_t links = 0;
+    lattice::forEachWallLink(rotated, [&](int, int, int) { ++links; });
+    EXPECT_EQ(rotated.wallCuts.size(), links);
+    for (const auto& cut : rotated.wallCuts)
+    {
+        const auto c = lattice::directions[cut.direction];
+        const int i = cut.wall - rotated.index(c.x, c.y, c.z);
+        const Vec3 node{double(i % rotated.nx), double(i / rotated.nx % rotated.ny),
+                        double(i / (rotated.nx * rotated.ny))};
+        const Vec3 step{double(c.x), double(c.y), double(c.z)};
+        const auto p = rotated.surface->frame.toWorld(rotated.position(node + step * cut.fraction));
+        ASSERT_NEAR(std::max({std::abs(p.x), std::abs(p.y) / 0.6, std::abs(p.z) / 0.4}), 0.5, 1e-6);
+    }
+}
+
+TEST(Geometry, SphereIndependentOfRenderMeshOrientation)
+{
+    Settings s;
+    const auto straight = prepare(s);
+    s.azimuth = 37;
+    s.elevation = 12;
+    const auto tilted = prepare(s);
+    EXPECT_DOUBLE_EQ(tilted.area, std::numbers::pi / 16);
+    EXPECT_EQ(straight.solid, tilted.solid);
+    ASSERT_FALSE(tilted.wallCuts.empty());
+    ASSERT_EQ(straight.wallCuts.size(), tilted.wallCuts.size());
+    for (size_t i = 0; i < straight.wallCuts.size(); ++i)
+    {
+        ASSERT_DOUBLE_EQ(straight.wallCuts[i].fraction, tilted.wallCuts[i].fraction);
+    }
 }
 
 TEST(Geometry, RejectsInvalidInputAndUnresolvedSolids)
@@ -74,7 +112,7 @@ TEST(Geometry, ClosedAndOpenStl)
     writeTetra(true);
     const auto d = prepare(s);
     EXPECT_EQ(d.surface->triangles.size(), 4);
-    EXPECT_NEAR(d.area, 2.0, 0.3);
+    EXPECT_NEAR(d.area, 2.0, 0.01);
     EXPECT_NEAR(d.length, 2.0, 1e-8);
     writeTetra(false);
     EXPECT_THROW(prepare(s), std::runtime_error);
@@ -127,6 +165,95 @@ TEST(Geometry, BinaryNozzleRetainsOpenChannel)
     const auto r = solve(d, 12);
     EXPECT_GT(r.drag, 0);
     EXPECT_GT(r.velocity[d.index(34, d.ny / 2, d.nz / 2)].x, 0);
+}
+
+TEST(Geometry, NozzleThroatFollowsStlAcrossGrids)
+{
+    Settings s;
+    s.shape = Shape::Stl;
+    s.stlPath = "examples/Nozzle.stl";
+    s.size.x = 1;
+    // Both rims are regular 48-gons. The axial silhouette excludes the through-hole.
+    const double area = 24 * std::sin(std::numbers::pi / 24) * (0.5 * 0.5 - 0.18 * 0.18);
+    for (const int n : {10, 14, 20})
+    {
+        SCOPED_TRACE(n);
+        s.resolution = n;
+        const auto d = prepare(s);
+        EXPECT_NEAR(d.area, area, 0.001);
+        // Check every transverse link from inside the cylindrical throat, including diagonals.
+        int checked = 0;
+        lattice::forEachWallLink(d, [&](int wall, int fluid, int q) {
+            const auto c = lattice::directions[q];
+            const auto p = d.position(
+                {double(fluid % d.nx), double(fluid / d.nx % d.ny), double(fluid / (d.nx * d.ny))});
+            if (c.x || p.x <= 0.22 || p.x >= 0.5 || std::hypot(p.y, p.z) >= 0.18)
+            {
+                return;
+            }
+            const auto cut = std::find_if(d.wallCuts.begin(), d.wallCuts.end(), [&](const WallCut& link) {
+                return link.wall == wall && link.direction == q;
+            });
+            ASSERT_NE(cut, d.wallCuts.end());
+            const double step = cut->fraction / n;
+            // A 48-gon deviates from its circumcircle by up to 0.18 * (1 - cos(pi/48)).
+            EXPECT_NEAR(std::hypot(p.y + step * c.y, p.z + step * c.z), 0.18, 0.0004);
+            ++checked;
+        });
+        EXPECT_GT(checked, 0);
+    }
+}
+
+TEST(Solver, WallInterpolationConservesMassAndTransfersMomentum)
+{
+    Domain d;
+    d.nx = 4;
+    d.ny = d.nz = 1;
+    d.solid = {0, 0, 0, 1};
+    const auto check = [&](double fraction, double expected) {
+        SCOPED_TRACE(fraction);
+        std::array<lattice::Populations, 4> f{};
+        f[2][0] = 0.5f;
+        f[2][1] = 0.125f;
+        f[1][1] = 0.25f;
+        f[0][1] = 0.5f;
+        f[2][2] = 0.375f;
+        f[1][2] = 0.625f;
+        const auto link = lattice::makeLink(d, 3, 2, 1, fraction);
+        double rest = f[2][0];
+        const double impulse = link.reflect(f, rest);
+        EXPECT_NEAR(f[3][2], expected, 1e-7);
+        EXPECT_DOUBLE_EQ(rest + f[3][2], 0.625);
+        EXPECT_NEAR(impulse, 0.125 + expected, 1e-7);
+    };
+    check(0.25, 0.171875);
+    check(0.5, 0.125);
+    check(0.75, 23.0 / 120);
+    check(1, 5.0 / 24);
+    check(0, 0.125);
+    d.solid[0] = 1; // Only the linear stencil fits.
+    check(0.25, 0.1875);
+    d.solid[1] = 1; // One fluid cell between walls.
+    check(0.25, 0.125);
+    check(0.75, 5.0 / 24);
+}
+
+TEST(Solver, LaminarSphereDragImprovesOverHalfwayReflection)
+{
+    Settings s;
+    s.size.x = 0.015;
+    s.speed = 0.1;
+    auto d = prepare(s);
+    const auto curved = solve(d, s.speed);
+    d.wallCuts.clear();
+    const auto halfway = solve(d, s.speed);
+    ASSERT_NEAR(curved.reynolds, 100, 1e-10);
+    // Schiller-Naumann for an isolated sphere. Our finite domain still introduces blockage.
+    const double reference = 24.0 / 100 * (1 + 0.15 * std::pow(100.0, 0.687));
+    EXPECT_LT(std::abs(curved.coefficient - reference), std::abs(halfway.coefficient - reference));
+    EXPECT_NEAR(curved.coefficient, reference, 0.25 * reference);
+    std::cout << "Re = 100, Cd = " << curved.coefficient << ", halfway Cd = " << halfway.coefficient
+              << ", correlation = " << reference << "\n";
 }
 
 TEST(Solver, RejectsInconsistentGridAndWallsAtBoundary)

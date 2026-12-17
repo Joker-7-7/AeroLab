@@ -1,4 +1,5 @@
 #include "Flow.hpp"
+#include "Lattice.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -9,36 +10,79 @@
 #include <omp.h>
 #endif
 
+namespace flow::lattice
+{
+// Bouzidi interpolation along the link. Choose all samples before stepping so that
+// the streaming loop reads only fluid populations, even in a one-cell gap.
+WallLink makeLink(const Domain& d, int wall, int fluid, int q, double fraction)
+{
+    const int opposite = q % 2 ? q + 1 : q - 1;
+    WallLink link{fluid, wall, q, opposite, fluid, fluid, q};
+    if (fraction == 0.5 || !(fraction > 0 && fraction <= 1))
+    {
+        return link;
+    }
+
+    const auto c = directions[q];
+    const auto upstream = [&](int steps) {
+        const int x = fluid % d.nx - steps * c.x;
+        const int y = fluid / d.nx % d.ny - steps * c.y;
+        const int z = fluid / (d.nx * d.ny) - steps * c.z;
+        if (x < 0 || x >= d.nx || y < 0 || y >= d.ny || z < 0 || z >= d.nz)
+        {
+            return -1;
+        }
+        const int i = d.index(x, y, z);
+        return d.solid[i] ? -1 : i;
+    };
+
+    const int next = upstream(1);
+    if (fraction < 0.5)
+    {
+        // Interpolate outgoing populations before reflection.
+        if (next < 0)
+        {
+            return link;
+        }
+        link.first = next;
+        const int far = upstream(2);
+        if (far < 0)
+        {
+            link.firstWeight = float(1 - 2 * fraction);
+        }
+        else
+        {
+            link.second = far;
+            link.firstWeight = float(1 - 4 * fraction * fraction);
+            link.secondWeight = float(-fraction * (1 - 2 * fraction));
+        }
+    }
+    else
+    {
+        // Interpolate in the return direction after reflection.
+        link.sampleDirection = opposite;
+        if (next < 0)
+        {
+            link.firstWeight = float(1 - 0.5 / fraction);
+        }
+        else
+        {
+            link.second = next;
+            link.firstWeight = float((2 * fraction - 1) / fraction);
+            link.secondWeight = float((1 - 2 * fraction) / (1 + 2 * fraction));
+        }
+    }
+    return link;
+}
+} // namespace flow::lattice
+
 namespace flow
 {
 namespace
 {
-// D3Q19. Each odd index and the following even one form an opposite pair.
-struct Direction
-{
-    int x, y, z;
-};
-constexpr std::array<Direction, 19> directions{{{0, 0, 0},
-                                                {1, 0, 0},
-                                                {-1, 0, 0},
-                                                {0, 1, 0},
-                                                {0, -1, 0},
-                                                {0, 0, 1},
-                                                {0, 0, -1},
-                                                {1, 1, 0},
-                                                {-1, -1, 0},
-                                                {1, -1, 0},
-                                                {-1, 1, 0},
-                                                {1, 0, 1},
-                                                {-1, 0, -1},
-                                                {1, 0, -1},
-                                                {-1, 0, 1},
-                                                {0, 1, 1},
-                                                {0, -1, -1},
-                                                {0, 1, -1},
-                                                {0, -1, 1}}};
-
-using Populations = std::array<float, 19>;
+using lattice::directions;
+using lattice::Populations;
+using lattice::WallLink;
 
 struct Moments
 {
@@ -129,29 +173,26 @@ bool collide(const Populations& in, Populations& out, float tau, float accelerat
     return true;
 }
 
-struct WallLink
-{
-    int fluid, wall, outgoing, incoming;
-};
-
-std::vector<WallLink> wallLinks(const Domain& d, const std::array<int, 19>& offsets)
+std::vector<WallLink> wallLinks(const Domain& d)
 {
     std::vector<WallLink> links;
-    for (int i = 0; i < static_cast<int>(d.solid.size()); ++i)
-    {
-        if (!d.solid[i])
+    links.reserve(d.wallCuts.size());
+    auto cut = d.wallCuts.begin();
+    lattice::forEachWallLink(d, [&](int wall, int fluid, int q) {
+        double fraction = 0.5;
+        // Match by node and direction since a caller can edit the mask after preparation.
+        while (cut != d.wallCuts.end() && (cut->wall < wall || (cut->wall == wall && cut->direction < q)))
         {
-            continue;
+            ++cut;
         }
-        for (int q = 1; q < 19; ++q)
+        if (cut != d.wallCuts.end() && cut->wall == wall && cut->direction == q)
         {
-            const int fluid = i - offsets[q];
-            if (!d.solid[fluid])
-            {
-                links.push_back({fluid, i, q, q % 2 ? q + 1 : q - 1});
-            }
+            fraction = cut->fraction;
+            ++cut;
         }
-    }
+        links.push_back(lattice::makeLink(d, wall, fluid, q, fraction));
+    });
+    std::ranges::sort(links, {}, &WallLink::fluid);
     return links;
 }
 
@@ -229,7 +270,7 @@ Result solve(const Domain& d, double speed, std::stop_token stop, Progress repor
         const auto c = directions[q];
         offsets[q] = d.index(c.x, c.y, c.z);
     }
-    const auto links = wallLinks(d, offsets);
+    const auto links = wallLinks(d);
     Vec3 sum;
     double sumSquaredDrag = 0;
     float previousInlet = 0;
@@ -259,23 +300,29 @@ Result solve(const Domain& d, double speed, std::stop_token stop, Progress repor
             }
         }
 
-        // Halfway bounce-back. Write reflected values into unused solid slots
+        // Interpolated bounce-back. Write reflected values into unused solid slots
         // before streaming, so each fluid site can pull all its populations unconditionally.
         const bool measure = step > steps - averaging;
         Vec3 impulse;
-        for (const auto& link : links)
+        for (size_t i = 0; i < links.size();)
         {
-            const float reflected = current[link.fluid][link.outgoing];
-            current[link.wall][link.incoming] = reflected;
-            if (measure)
+            // Round the combined rest correction once per node. Per-link float additions
+            // make the result depend on visit order and break mirror symmetry.
+            const int fluid = links[i].fluid;
+            double rest = current[fluid][0];
+            do
             {
-                // The lattice axes already follow the axial, lateral and up directions of the flow frame.
-                const auto c = directions[link.outgoing];
-                const double momentum = 2.0 * reflected;
-                impulse.x += momentum * c.x;
-                impulse.y += momentum * c.y;
-                impulse.z += momentum * c.z;
-            }
+                const auto& link = links[i++];
+                const double momentum = link.reflect(current, rest);
+                if (measure)
+                {
+                    const auto c = directions[link.outgoing];
+                    impulse.x += momentum * c.x;
+                    impulse.y += momentum * c.y;
+                    impulse.z += momentum * c.z;
+                }
+            } while (i < links.size() && links[i].fluid == fluid);
+            current[fluid][0] = static_cast<float>(rest);
         }
         if (measure)
         {

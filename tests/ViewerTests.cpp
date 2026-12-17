@@ -17,6 +17,7 @@
 #include <vtkRenderWindow.h>
 
 #include <cmath>
+#include <numbers>
 
 namespace
 {
@@ -387,9 +388,12 @@ TEST(Viewer, Window)
     ASSERT_NE(slider, nullptr);
     const auto target = slider->mapToScene({slider->width() * 0.74, slider->height() / 2});
     QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, target.toPoint());
-    ASSERT_GT(angle->property("value").toDouble(), 80);
+    const double degrees = angle->property("value").toDouble();
+    ASSERT_GT(degrees, 80);
     ASSERT_TRUE(QTest::qWaitFor([&] { return view->progress() == 100; }, 30000));
-    EXPECT_NEAR(view->result().value("area").toDouble(), 0.1, 1e-6);
+    const double radians = degrees * std::numbers::pi / 180;
+    const double projected = 0.06 * std::abs(std::cos(radians)) + 0.1 * std::abs(std::sin(radians));
+    EXPECT_NEAR(view->result().value("area").toDouble(), projected, 1e-6);
     saveScreenshot(window, "angled");
     checkMotion(window, view, true);
     click(window, slider);

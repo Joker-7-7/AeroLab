@@ -59,15 +59,23 @@ struct Surface
     Frame frame;
 };
 
+struct WallCut
+{
+    int wall;        // solid node index
+    int direction;   // D3Q19 direction from fluid to wall
+    double fraction; // distance from the fluid node to the surface, in link lengths
+};
+
 struct Domain
 {
     int nx = 0, ny = 0, nz = 0;
     int resolution = 0;
     Vec3 origin;       // position of the first node in the flow frame, in reference lengths
     double length = 0; // reference length in metres
-    double area = 0;   // projected voxel area in m^2
+    double area = 0;   // projected area normal to the flow in m^2
     std::vector<std::uint8_t> solid;
     std::shared_ptr<const Surface> surface;
+    std::vector<WallCut> wallCuts; // ordered by (wall, direction), missing links use halfway reflection
 
     int index(int x, int y, int z) const { return (z * ny + y) * nx + x; }
     Vec3 position(Vec3 node) const { return origin + node * (1.0 / resolution); }
