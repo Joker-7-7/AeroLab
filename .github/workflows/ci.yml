@@ -136,7 +136,7 @@ jobs:
 
   macos:
     name: macOS / Apple Silicon
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 90
     defaults:
       run:
@@ -165,7 +165,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: deps/vtk
-          key: vtk-macos26-arm64-qt${{ env.QT_VERSION }}-${{ env.VTK_REVISION }}-${{ hashFiles('.github/ci/vtk.cmake') }}
+          key: vtk-macos15-arm64-xcode26.3-qt${{ env.QT_VERSION }}-${{ env.VTK_REVISION }}-${{ hashFiles('.github/ci/vtk.cmake') }}
 
       - name: Check out VTK
         if: steps.vtk.outputs.cache-hit != 'true'
