@@ -7,6 +7,7 @@
 #include <QGuiApplication>
 #include <QLocale>
 #include <QQmlApplicationEngine>
+#include <QQuickItemGrabResult>
 #include <QQuickStyle>
 #include <QQuickWindow>
 #include <QSettings>
@@ -111,34 +112,33 @@ QImage modelImage(QQuickWindow* window, FlowView* view)
 
 void checkMotion(QQuickWindow* window, FlowView* view, bool expected)
 {
-    const auto frame = [=] {
-        const auto image = window->grabWindow();
-        const auto area = view->mapRectToScene(view->boundingRect());
-        const auto scale = image.devicePixelRatio();
-        return image.copy(QRectF(area.topLeft() * scale, area.size() * scale).toAlignedRect());
+    // Capture only the VTK item. Its sibling QML controls can repaint over the viewport.
+    const auto frame = [view]() -> QImage {
+        const auto capture = view->grabToImage();
+        if (!capture)
+        {
+            return {};
+        }
+        QSignalSpy ready(capture.data(), &QQuickItemGrabResult::ready);
+        return ready.wait(5000) ? capture->image() : QImage{};
     };
-    // Wait for Qt Quick to present the display change before comparing VTK frames.
-    QSignalSpy presented(window, &QQuickWindow::frameSwapped);
-    window->update();
-    ASSERT_TRUE(QTest::qWaitFor([&] { return !presented.isEmpty(); }, 5000));
-    auto first = frame();
-    ASSERT_FALSE(first.isNull());
-    if (!expected)
-    {
-        // VTK may still have an animated frame queued when the toggle changes.
-        // Wait for the viewport to settle, then verify it stays still for another interval.
-        ASSERT_TRUE(QTest::qWaitFor([&] {
-            QTest::qWait(150);
-            const auto next = frame();
-            const bool stable = !next.isNull() && first == next;
-            first = next;
-            return stable;
-        }, 3000));
-    }
-    QTest::qWait(150);
-    const auto second = frame();
-    ASSERT_FALSE(second.isNull());
-    EXPECT_EQ(first != second, expected) << "Window visibility " << window->visibility();
+
+    // Allow a queued frame to finish, then require two consecutive matching observations.
+    auto previous = frame();
+    ASSERT_FALSE(previous.isNull());
+    int matches = 0;
+    const auto observed = [&] {
+        QTest::qWait(150);
+        const auto current = frame();
+        const bool valid = !current.isNull() && !previous.isNull();
+        const bool changed = current != previous;
+        matches = valid && changed == expected ? matches + 1 : 0;
+        previous = current;
+        return matches == 2;
+    };
+    EXPECT_TRUE(QTest::qWaitFor(observed, 3000))
+        << "Expected motion " << expected << ", window visibility " << window->visibility()
+        << ", shape " << window->property("modelName").toString().toStdString();
 }
 } // namespace
 
