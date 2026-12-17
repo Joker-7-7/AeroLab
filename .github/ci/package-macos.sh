@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+cmake --install build --prefix "$PWD/build/macos"
+app="$PWD/build/macos/AeroLab.app"
+archive="$PWD/build/AeroLab-macos-arm64.zip"
+licenses="$app/Contents/Resources/licenses"
+mkdir -p "$licenses"
+cp -R deps/vtk/share/licenses/VTK "$licenses/"
+for license in LGPL-3.0-only.txt GPL-3.0-only.txt; do
+    curl --fail --location --retry 3 --silent --show-error \
+        "https://raw.githubusercontent.com/qt/qtbase/v$QT_VERSION/LICENSES/$license" \
+        -o "$licenses/$license"
+done
+
+# Adding the license files after macdeployqt changes the bundle's resource seal.
+codesign --force --sign - "$app"
+ditto -c -k --keepParent "$app" "$archive"
+
+# Launch from the ZIP with the build-time runtime directories unavailable.
+# Restore them on exit so the VTK cache can save the original install path.
+test_dir="$(mktemp -d)"
+pid=
+cleanup() {
+    if [[ -n "$pid" ]]; then
+        kill "$pid" 2>/dev/null || true
+        wait "$pid" 2>/dev/null || true
+    fi
+    if [[ -d "$test_dir/qt" ]]; then mv "$test_dir/qt" "$QT_ROOT_DIR"; fi
+    if [[ -d "$test_dir/vtk" ]]; then mv "$test_dir/vtk" deps/vtk; fi
+    rm -rf "$test_dir"
+}
+trap cleanup EXIT
+
+ditto -x -k "$archive" "$test_dir"
+app="$test_dir/AeroLab.app"
+test -r "$app/Contents/Resources/examples/Nozzle.stl"
+test "$(lipo -archs "$app/Contents/MacOS/AeroLab")" = arm64
+codesign --verify --deep --strict --verbose=2 "$app"
+mv "$QT_ROOT_DIR" "$test_dir/qt"
+mv deps/vtk "$test_dir/vtk"
+env -u QT_PLUGIN_PATH -u QML_IMPORT_PATH -u QML2_IMPORT_PATH \
+    -u DYLD_LIBRARY_PATH -u DYLD_FRAMEWORK_PATH \
+    "$app/Contents/MacOS/AeroLab" >build/macos-launch.log 2>&1 &
+pid=$!
+sleep 8
+if ! kill -0 "$pid" 2>/dev/null; then
+    cat build/macos-launch.log
+    exit 1
+fi

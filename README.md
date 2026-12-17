@@ -59,16 +59,17 @@ The `Viewer.Window`, `Viewer.Language` and `Scene.ForceVectors` tests require a 
 
 Building the interface requires Qt LinguistTools. The QML source strings are in English. After editing them, run `cmake --build build --config Release --target update_translations` to update the Russian catalog, then translate the new entries in [qml_ru.ts](qml/translations/qml_ru.ts). Qt compiles the catalog and embeds it in the application at build time.
 
-## Windows builds and releases
+## GitHub Actions builds and releases
 
-[GitHub Actions](https://github.com/Joker-7-7/AeroLab/actions/workflows/ci.yml) builds Release x64 on pull requests, pushes to `main`, version tags and manual runs. The workflow uses MSVC 2022, Qt 6.10.3, VTK 9.5.2 and GoogleTest 1.17.0. The first run builds VTK from source. Subsequent runs reuse the cached installation while the Qt version, VTK revision and [module selection](.github/ci/vtk.cmake) stay the same.
+[GitHub Actions](https://github.com/Joker-7-7/AeroLab/actions/workflows/ci.yml) builds Release packages for Windows x64 and macOS arm64 on pull requests, pushes to `main`, version tags and manual runs. Windows uses MSVC 2022 and macOS uses Apple Clang. Both jobs use Qt 6.10.3, VTK 9.5.2 and GoogleTest 1.17.0. The first run builds VTK from source. Subsequent runs reuse the cached installation while the Qt version, VTK revision and [module selection](.github/ci/vtk.cmake) stay the same.
 
-The workflow runs the core and GUI tests. The viewer loads the installed Qt and VTK libraries and uses Mesa for software rendering in CI. Successful runs keep two artifacts for seven days.
+The workflow runs the core and GUI tests on both platforms. Windows uses Mesa for the GUI tests. On macOS the workflow also verifies the signature and launches the unpacked app with the build-time Qt and VTK directories unavailable. Successful runs keep the packages for seven days.
 
 - `AeroLab-windows-x64-portable.exe` extracts the application to a private temporary directory on each launch and removes it on normal exit. No installation or administrator privileges are required.
 - `AeroLab-windows-x64.zip` contains the same application and the sample model. Extract the entire folder and run `AeroLab.exe`. Keep the DLLs and plugins alongside it.
+- `AeroLab-macos-arm64.zip` contains `AeroLab.app` for Apple Silicon with macOS 15 or later. Download it from a successful Actions run, extract the ZIP and open the app in Finder. Qt and VTK are bundled. The CI package uses an ad hoc signature and Gatekeeper may require approval through **System Settings → Privacy & Security** after the first launch attempt. Use **Show Package Contents** to find the sample model in `Contents/Resources/examples`.
 
-To publish a release, push a tag matching `vMAJOR.MINOR.PATCH`, for example `v0.1.0`. After the tests pass, the release job uploads both artifacts and `SHA256SUMS.txt` to [GitHub Releases](https://github.com/Joker-7-7/AeroLab/releases). Manual runs produce the same artifacts without publishing a release.
+To publish a release, push a tag matching `vMAJOR.MINOR.PATCH`, for example `v0.1.0`. After both jobs pass, the release job uploads the packages and `SHA256SUMS.txt` to [GitHub Releases](https://github.com/Joker-7-7/AeroLab/releases). Manual runs produce the same artifacts without publishing a release.
 
 ## Numerical model
 

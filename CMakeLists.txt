@@ -41,7 +41,7 @@ if(BUILD_GUI)
         PRIVATE VTK::FiltersSources)
     vtk_module_autoinit(TARGETS FlowUi MODULES ${VTK_LIBRARIES})
 
-    qt_add_executable(AeroLab WIN32 src/Main.cpp)
+    qt_add_executable(AeroLab WIN32 MACOSX_BUNDLE src/Main.cpp)
     target_link_libraries(AeroLab PRIVATE FlowUi)
     vtk_module_autoinit(TARGETS AeroLab MODULES ${VTK_LIBRARIES})
 
@@ -71,6 +71,20 @@ if(BUILD_GUI)
                 \"\${CMAKE_INSTALL_PREFIX}/$<TARGET_FILE_NAME:AeroLab>\"
                 COMMAND_ERROR_IS_FATAL ANY)")
         install(FILES examples/Nozzle.stl DESTINATION examples)
+    elseif(APPLE)
+        set_target_properties(AeroLab PROPERTIES
+            MACOSX_BUNDLE_GUI_IDENTIFIER com.joker77.aerolab
+            MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION}
+            MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION}
+            INSTALL_RPATH_USE_LINK_PATH TRUE)
+        install(TARGETS AeroLab BUNDLE DESTINATION .)
+        install(FILES examples/Nozzle.stl DESTINATION AeroLab.app/Contents/Resources/examples)
+        install(CODE "
+            execute_process(COMMAND \"$<TARGET_FILE:Qt6::macdeployqt>\"
+                \"\${CMAKE_INSTALL_PREFIX}/AeroLab.app\" \"-qmldir=${CMAKE_CURRENT_SOURCE_DIR}/qml\"
+                \"-libpath=$<TARGET_FILE_DIR:VTK::CommonCore>\"
+                -always-overwrite
+                COMMAND_ERROR_IS_FATAL ANY)")
     endif()
 endif()
 
