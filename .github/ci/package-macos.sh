@@ -13,7 +13,13 @@ for license in LGPL-3.0-only.txt GPL-3.0-only.txt; do
         -o "$licenses/$license"
 done
 
-# Adding the license files after macdeployqt changes the bundle's resource seal.
+# Qt deploys optional SQL drivers whose database clients are external to the app.
+find "$app/Contents/PlugIns" -path '*/sqldrivers/*.dylib' ! -name libqsqlite.dylib -delete
+
+# Seal each framework's resources after deployment, then sign the enclosing app.
+find "$app/Contents/PlugIns" "$app/Contents/Frameworks" -type f -name '*.dylib' \
+    -exec codesign --force --sign - {} +
+codesign --force --sign - "$app"/Contents/Frameworks/*.framework
 codesign --force --sign - "$app"
 ditto -c -k --keepParent "$app" "$archive"
 
