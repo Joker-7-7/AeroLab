@@ -1,6 +1,8 @@
 #include "Flow.hpp"
 #include "Lattice.hpp"
 
+#include <vtkAlgorithm.h>
+#include <vtkBoundingBox.h>
 #include <vtkCellArray.h>
 #include <vtkCleanPolyData.h>
 #include <vtkCubeSource.h>
@@ -8,6 +10,7 @@
 #include <vtkErrorCode.h>
 #include <vtkFeatureEdges.h>
 #include <vtkGenericCell.h>
+#include <vtkIdList.h>
 #include <vtkImageStencilData.h>
 #include <vtkNew.h>
 #include <vtkPointData.h>
@@ -97,6 +100,8 @@ vtkSmartPointer<vtkPolyData> readStl(const std::string& path)
     clean->SetInputData(mesh);
     clean->ConvertPolysToLinesOff();
     clean->SetTolerance(0);
+    // Keep centering, scaling and rotation in double precision after reading the STL vertices.
+    clean->SetOutputPointsPrecision(vtkAlgorithm::DOUBLE_PRECISION);
     clean->Update();
     mesh = clean->GetOutput();
     vtkNew<vtkFeatureEdges> edges;
@@ -131,6 +136,7 @@ vtkSmartPointer<vtkPolyData> makeMesh(const Settings& s)
     }
 
     vtkNew<vtkCubeSource> cube;
+    cube->SetOutputPointsPrecision(vtkAlgorithm::DOUBLE_PRECISION);
     if (s.shape == Shape::Box)
     {
         cube->SetXLength(s.size.x);
@@ -194,12 +200,17 @@ std::shared_ptr<Surface> extractSurface(vtkPolyData* mesh, Frame frame)
     return surface;
 }
 
+Vec3 boxSize(const Settings& s)
+{
+    return s.shape == Shape::Cube ? Vec3{s.size.x, s.size.x, s.size.x} : s.size;
+}
+
 double projectedArea(const Settings& s, Vec3 axis, vtkPolyData* mesh)
 {
     const double length = s.size.x;
     if (s.shape == Shape::Cube || s.shape == Shape::Box)
     {
-        const auto size = s.shape == Shape::Cube ? Vec3{length, length, length} : s.size;
+        const auto size = boxSize(s);
         return std::abs(axis.x) * size.y * size.z + std::abs(axis.y) * size.x * size.z +
                std::abs(axis.z) * size.x * size.y;
     }
@@ -233,19 +244,24 @@ double projectedArea(const Settings& s, Vec3 axis, vtkPolyData* mesh)
     return covered * dy * dz * length * length;
 }
 
-void prepareSphere(Grid& d, bool resolveWalls)
+auto latticePositions(const Grid& d)
 {
     // Round the grid origin to exact half-integer lattice coordinates to preserve mirror symmetry.
     const auto first = [&](double x) { return std::round(x * d.resolution - 0.5) + 0.5; };
     const Vec3 origin{first(d.origin.x), first(d.origin.y), first(d.origin.z)};
-    const auto position = [&](int i) {
-        return origin + Vec3{double(i % d.nx), double(i / d.nx % d.ny), double(i / (d.nx * d.ny))};
+    return [origin, nx = d.nx, ny = d.ny](int i) {
+        return origin + Vec3{double(i % nx), double(i / nx % ny), double(i / (nx * ny))};
     };
+}
+
+void prepareSphere(Grid& d, bool resolveWalls)
+{
+    const auto position = latticePositions(d);
     const double radiusSquared = 0.25 * d.resolution * d.resolution;
     for (int i = 0; i < static_cast<int>(d.solid.size()); ++i)
     {
         const auto p = position(i);
-        d.solid[i] = p.dot(p) < radiusSquared;
+        d.solid[i] = p.dot(p) <= radiusSquared;
     }
     if (!resolveWalls)
     {
@@ -259,36 +275,113 @@ void prepareSphere(Grid& d, bool resolveWalls)
     });
 }
 
-void findWallCuts(Grid& d, vtkPolyData* mesh)
+// Distances in units of L. Built-in shapes have double precision, STL vertices are read as floats.
+constexpr double transformTolerance = 8 * std::numeric_limits<double>::epsilon();
+constexpr double stlTolerance = std::numeric_limits<float>::epsilon();
+
+void prepareBox(Grid& d, const Frame& frame, Vec3 halfSize, bool resolveWalls)
 {
-    // Both endpoints and the mesh are in the flow frame, in reference lengths.
-    vtkNew<vtkStaticCellLocator> locator;
-    locator->SetDataSet(mesh);
-    locator->BuildLocator();
-    vtkNew<vtkGenericCell> cell;
-    const auto position = [&](int i) {
-        return d.position({double(i % d.nx), double(i / d.nx % d.ny), double(i / (d.nx * d.ny))});
+    const auto position = latticePositions(d);
+    const auto half = halfSize * d.resolution;
+    // Snap roundoff from rotations to the face. Both the mask and the link use the closed box.
+    const double tolerance = transformTolerance * d.resolution;
+    const auto snap = [tolerance](double x, double h) {
+        return std::abs(std::abs(x) - h) <= tolerance ? std::copysign(h, x) : x;
+    };
+    const auto bodyPosition = [&](int i) {
+        const auto p = frame.toWorld(position(i));
+        return Vec3{snap(p.x, half.x), snap(p.y, half.y), snap(p.z, half.z)};
+    };
+    for (int i = 0; i < static_cast<int>(d.solid.size()); ++i)
+    {
+        const auto p = bodyPosition(i);
+        d.solid[i] = std::abs(p.x) <= half.x && std::abs(p.y) <= half.y && std::abs(p.z) <= half.z;
+    }
+    if (!resolveWalls)
+    {
+        return;
+    }
+    // The solid endpoint is inside all three slabs. The last slab entered fixes the first hit.
+    const auto entry = [](double from, double to, double h) {
+        return std::abs(from) <= h ? 0.0 : (std::abs(from) - h) / std::abs(from - to);
     };
     lattice::forEachWallLink(d, [&](int wall, int fluid, int q) {
-        const auto a = position(fluid), b = position(wall);
-        const double start[] = {a.x, a.y, a.z}, end[] = {b.x, b.y, b.z};
-        double fraction, point[3], coords[3];
-        int subId;
-        vtkIdType cellId;
-        if (locator->IntersectWithLine(start, end, 1e-9, fraction, point, coords, subId, cellId, cell) &&
-            fraction > 0 && fraction <= 1)
-        {
-            d.wallCuts.push_back({wall, q, fraction});
-        }
+        const auto a = bodyPosition(fluid), b = bodyPosition(wall);
+        const double fraction =
+            std::max({entry(a.x, b.x, half.x), entry(a.y, b.y, half.y), entry(a.z, b.z, half.z)});
+        d.wallCuts.push_back({wall, q, fraction});
     });
 }
 
-void voxelize(Grid& d, vtkPolyData* mesh)
+bool onSurface(vtkStaticCellLocator* locator, Vec3 p, vtkGenericCell* cell)
 {
+    double x[] = {p.x, p.y, p.z}, closest[3], dist2;
+    vtkIdType id;
+    int subId;
+    return locator->FindClosestPointWithinRadius(x, stlTolerance, closest, cell, id, subId, dist2) != 0;
+}
+
+void findWallCuts(Grid& d, vtkStaticCellLocator* locator)
+{
+    const auto position = latticePositions(d);
     const double h = 1.0 / d.resolution;
+    auto* mesh = locator->GetDataSet();
+    vtkNew<vtkGenericCell> cell;
+    vtkNew<vtkIdList> candidates;
+    lattice::forEachWallLink(d, [&](int wall, int fluid, int q) {
+        const auto a = position(fluid) * h, b = position(wall) * h;
+        const double start[] = {a.x, a.y, a.z}, end[] = {b.x, b.y, b.z};
+        // A ray along a face can lie just outside the locator bounds. Include adjacent triangles
+        // and take the first contact, even if the far endpoint is itself on another surface.
+        vtkBoundingBox box;
+        box.AddPoint(a.x, a.y, a.z);
+        box.AddPoint(b.x, b.y, b.z);
+        box.Inflate(stlTolerance);
+        double bounds[6];
+        box.GetBounds(bounds);
+        locator->FindCellsWithinBounds(bounds, candidates);
+        double first = std::numeric_limits<double>::infinity();
+        for (vtkIdType i = 0; i < candidates->GetNumberOfIds(); ++i)
+        {
+            // The locator returns entire bins. Skip triangles outside this link's bounds.
+            const auto id = candidates->GetId(i);
+            double cellBounds[6];
+            mesh->GetCellBounds(id, cellBounds);
+            if (!box.Intersects(vtkBoundingBox(cellBounds)))
+            {
+                continue;
+            }
+            mesh->GetCell(id, cell);
+            double t, point[3], coords[3];
+            int subId;
+            if (cell->IntersectWithLine(start, end, stlTolerance, t, point, coords, subId) && t > 0 &&
+                t < first)
+            {
+                first = t;
+            }
+        }
+        if (first > 1)
+        {
+            // A rounded endpoint may fall just short of the triangle. Never invent a halfway hit.
+            if (!onSurface(locator, b, cell))
+            {
+                throw std::runtime_error("UnresolvedShape");
+            }
+            first = 1;
+        }
+        d.wallCuts.push_back({wall, q, first});
+    });
+}
+
+void voxelize(Grid& d, vtkPolyData* mesh, vtkStaticCellLocator* locator)
+{
+    const auto position = latticePositions(d);
+    const double h = 1.0 / d.resolution;
+    const auto origin = position(0) * h;
     vtkNew<vtkPolyDataToImageStencil> stencil;
     stencil->SetInputData(mesh);
-    stencil->SetOutputOrigin(d.origin.x, d.origin.y, d.origin.z);
+    stencil->SetTolerance(0);
+    stencil->SetOutputOrigin(origin.x, origin.y, origin.z);
     stencil->SetOutputSpacing(h, h, h);
     stencil->SetOutputWholeExtent(0, d.nx - 1, 0, d.ny - 1, 0, d.nz - 1);
     stencil->Update();
@@ -307,14 +400,30 @@ void voxelize(Grid& d, vtkPolyData* mesh)
             }
         }
     }
+
+    // The stencil uses half-open slices. Close the surface explicitly, including edges and vertices.
+    vtkBoundingBox bounds(mesh->GetBounds());
+    bounds.Inflate(stlTolerance);
+    vtkNew<vtkGenericCell> cell;
+    for (int i = 0; i < static_cast<int>(d.solid.size()); ++i)
+    {
+        const auto p = position(i) * h;
+        if (!d.solid[i] && bounds.ContainsPoint(p.x, p.y, p.z) && onSurface(locator, p, cell))
+        {
+            d.solid[i] = 1;
+        }
+    }
 }
 
-RefinedGrid refinement(const Grid& base, Vec3 extent)
+RefinedGrid refinement(const Grid& base, Vec3 extent, double tolerance)
 {
     const int n = base.resolution;
     const int pad = (n + 1) / 2;
     // Leave 1 L upstream, 1.5 L downstream and 0.5 L on each side of the bounding box.
-    const auto half = [n](double radius) { return static_cast<int>(std::ceil(radius * n)); };
+    // Rounding at an exact cell boundary must not add another layer on either side.
+    const auto half = [n, tolerance](double radius) {
+        return static_cast<int>(std::ceil((radius - tolerance) * n));
+    };
     const int x = half(extent.x) + n, y = half(extent.y) + pad, z = half(extent.z) + pad;
     RefinedGrid f;
     f.x0 = 3 * n - x;
@@ -435,7 +544,7 @@ Domain prepare(const Settings& s)
         prepareSphere(d, !s.refine);
         if (s.refine)
         {
-            d.fine = refinement(d, {0.5, 0.5, 0.5});
+            d.fine = refinement(d, {0.5, 0.5, 0.5}, transformTolerance);
             prepareSphere(*d.fine, true);
         }
         d.validate();
@@ -452,13 +561,30 @@ Domain prepare(const Settings& s)
     }
     points->Modified();
 
-    voxelize(d, mesh);
+    vtkNew<vtkStaticCellLocator> locator;
+    if (s.shape == Shape::Stl)
+    {
+        locator->SetDataSet(mesh);
+        locator->BuildLocator();
+    }
+    const auto prepareGrid = [&](Grid& grid, bool resolveWalls) {
+        if (s.shape == Shape::Stl)
+        {
+            voxelize(grid, mesh, locator);
+        }
+        else
+        {
+            prepareBox(grid, frame, boxSize(s) * (0.5 / length), resolveWalls);
+        }
+    };
+    prepareGrid(d, !s.refine);
     if (s.refine)
     {
         mesh->GetBounds(bounds);
         const auto extent = [&](int i) { return std::max(std::abs(bounds[i]), std::abs(bounds[i + 1])); };
-        d.fine = refinement(d, {extent(0), extent(2), extent(4)});
-        voxelize(*d.fine, mesh);
+        const double tolerance = s.shape == Shape::Stl ? stlTolerance : transformTolerance;
+        d.fine = refinement(d, {extent(0), extent(2), extent(4)}, tolerance);
+        prepareGrid(*d.fine, true);
     }
     Grid& walls = d.fine ? static_cast<Grid&>(*d.fine) : d;
     if (std::none_of(walls.solid.begin(), walls.solid.end(), [](auto cell) { return cell != 0; }))
@@ -467,7 +593,10 @@ Domain prepare(const Settings& s)
     }
     d.area = projectedArea(s, frame.axial, mesh);
     d.validate();
-    findWallCuts(walls, mesh);
+    if (s.shape == Shape::Stl)
+    {
+        findWallCuts(walls, locator);
+    }
     return d;
 }
 } // namespace flow

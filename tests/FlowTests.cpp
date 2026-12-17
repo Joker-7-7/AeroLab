@@ -13,8 +13,86 @@
 #include <limits>
 #include <numbers>
 #include <numeric>
+#include <utility>
 
 using namespace flow;
+
+namespace
+{
+struct StlFile
+{
+    const std::string path =
+        "aerolab-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".stl";
+
+    ~StlFile()
+    {
+        std::error_code ec;
+        std::filesystem::remove(path, ec);
+    }
+};
+
+void writeBlock(std::ostream& out, Vec3 lo, Vec3 hi)
+{
+    const int faces[][4] = {{0, 2, 3, 1}, {4, 5, 7, 6}, {0, 1, 5, 4},
+                            {2, 6, 7, 3}, {0, 4, 6, 2}, {1, 3, 7, 5}};
+    for (const auto& face : faces)
+    {
+        for (int i : {1, 2})
+        {
+            out << "facet normal 0 0 0\nouter loop\n";
+            for (int id : {face[0], face[i], face[i + 1]})
+            {
+                out << "vertex " << (id & 1 ? hi.x : lo.x) << ' ' << (id & 2 ? hi.y : lo.y) << ' '
+                    << (id & 4 ? hi.z : lo.z) << '\n';
+            }
+            out << "endloop\nendfacet\n";
+        }
+    }
+}
+
+void checkSameWalls(const Grid& actual, const Grid& expected, double tolerance)
+{
+    ASSERT_EQ(actual.nx, expected.nx);
+    ASSERT_EQ(actual.ny, expected.ny);
+    ASSERT_EQ(actual.nz, expected.nz);
+    ASSERT_EQ(actual.solid, expected.solid);
+    ASSERT_EQ(actual.wallCuts.size(), expected.wallCuts.size());
+    for (size_t i = 0; i < actual.wallCuts.size(); ++i)
+    {
+        const auto& cut = actual.wallCuts[i];
+        ASSERT_EQ(cut.wall, expected.wallCuts[i].wall);
+        ASSERT_EQ(cut.direction, expected.wallCuts[i].direction);
+        ASSERT_NEAR(cut.fraction, expected.wallCuts[i].fraction, tolerance);
+    }
+}
+
+Vec3 cutPosition(const Grid& grid, const WallCut& cut)
+{
+    const auto c = lattice::directions[cut.direction];
+    const int i = cut.wall;
+    const Vec3 node{double(i % grid.nx), double(i / grid.nx % grid.ny), double(i / (grid.nx * grid.ny))};
+    const Vec3 step{double(c.x), double(c.y), double(c.z)};
+    return grid.position(node - step * (1 - cut.fraction));
+}
+
+void checkBoxCuts(const Domain& d, Vec3 size)
+{
+    const Grid& grid = d.fine ? static_cast<const Grid&>(*d.fine) : d;
+    ASSERT_FALSE(grid.wallCuts.empty());
+    size_t links = 0;
+    lattice::forEachWallLink(grid, [&](int, int, int) { ++links; });
+    ASSERT_EQ(grid.wallCuts.size(), links);
+    for (const auto& cut : grid.wallCuts)
+    {
+        ASSERT_GT(cut.fraction, 0);
+        ASSERT_LE(cut.fraction, 1);
+        const auto p = d.surface->frame.toWorld(cutPosition(grid, cut)) * d.length;
+        const double radius =
+            std::max({std::abs(p.x) / size.x, std::abs(p.y) / size.y, std::abs(p.z) / size.z});
+        ASSERT_NEAR(radius, 0.5, 1e-12);
+    }
+}
+} // namespace
 
 TEST(Geometry, ProjectedAreaTracksDirection)
 {
@@ -38,20 +116,47 @@ TEST(Geometry, ProjectedAreaTracksDirection)
     s.elevation = 0;
     const auto rotated = prepare(s);
     EXPECT_NEAR(rotated.area, 0.24 * std::sqrt(3.0) / 2 + 0.4 / 2, 1e-10);
-    ASSERT_FALSE(rotated.wallCuts.empty());
-    size_t links = 0;
-    lattice::forEachWallLink(rotated, [&](int, int, int) { ++links; });
-    EXPECT_EQ(rotated.wallCuts.size(), links);
-    for (const auto& cut : rotated.wallCuts)
+    checkBoxCuts(rotated, s.size);
+}
+
+TEST(Geometry, BoxFacesIncludeBoundaryNodesOnBothSides)
+{
+    Settings s;
+    s.shape = Shape::Box;
+    s.resolution = 10;
+    for (const double width : {0.499, 0.5, 0.501})
     {
-        const auto c = lattice::directions[cut.direction];
-        const int i = cut.wall - rotated.index(c.x, c.y, c.z);
-        const Vec3 node{double(i % rotated.nx), double(i / rotated.nx % rotated.ny),
-                        double(i / (rotated.nx * rotated.ny))};
-        const Vec3 step{double(c.x), double(c.y), double(c.z)};
-        const auto p = rotated.surface->frame.toWorld(rotated.position(node + step * cut.fraction));
-        ASSERT_NEAR(std::max({std::abs(p.x), std::abs(p.y) / 0.6, std::abs(p.z) / 0.4}), 0.5, 1e-6);
+        SCOPED_TRACE(width);
+        // At 500 mm the faces pass exactly through the nodes at +/-2.5 lattice steps.
+        const int layers = width < 0.5 ? 4 : 6;
+        for (const auto size : {Vec3{1, width, 0.4}, Vec3{1, 0.4, width}})
+        {
+            s.size = size;
+            const auto d = prepare(s);
+            EXPECT_EQ(std::count(d.solid.begin(), d.solid.end(), 1), 10 * layers * 4);
+            checkBoxCuts(d, size);
+        }
     }
+
+    s.size = {0.45, 1, 0.4};
+    s.azimuth = 90;
+    s.refine = true;
+    const auto local = prepare(s);
+    ASSERT_TRUE(local.fine);
+    EXPECT_TRUE(local.wallCuts.empty());
+    EXPECT_EQ(std::count(local.fine->solid.begin(), local.fine->solid.end(), 1), 10 * 20 * 8);
+    checkBoxCuts(local, s.size);
+}
+
+TEST(Geometry, CubeFacesOnOddGridIncludeEdgesAndCorners)
+{
+    Settings s;
+    s.shape = Shape::Cube;
+    s.resolution = 9;
+    s.elevation = 90;
+    const auto d = prepare(s);
+    EXPECT_EQ(std::count(d.solid.begin(), d.solid.end(), 1), 10 * 10 * 10);
+    checkBoxCuts(d, {s.size.x, s.size.x, s.size.x});
 }
 
 TEST(Geometry, SphereIndependentOfRenderMeshOrientation)
@@ -88,10 +193,9 @@ TEST(Geometry, RejectsInvalidInputAndUnresolvedSolids)
 
 TEST(Geometry, ClosedAndOpenStl)
 {
-    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
-    const auto file = std::filesystem::path("aerolab-tetra-" + std::to_string(stamp) + ".stl");
+    const StlFile file;
     const auto writeTetra = [&](bool closed) {
-        std::ofstream out(file);
+        std::ofstream out(file.path);
         out << "solid tetra\n";
         const char* p[] = {"10 10 10", "20 10 10", "10 20 10", "10 10 20"};
         const int faces[][3] = {{0, 2, 1}, {0, 1, 3}, {0, 3, 2}, {1, 2, 3}, {0, 2, 1}};
@@ -109,23 +213,131 @@ TEST(Geometry, ClosedAndOpenStl)
     };
     Settings s;
     s.shape = Shape::Stl;
-    s.stlPath = file.string();
+    s.stlPath = file.path;
     s.size.x = 2;
     writeTetra(true);
     const auto d = prepare(s);
     EXPECT_EQ(d.surface->triangles.size(), 4);
     EXPECT_NEAR(d.area, 2.0, 0.01);
     EXPECT_NEAR(d.length, 2.0, 1e-8);
+    // At N=9 all four faces, including the inclined one, pass through lattice nodes.
+    s.resolution = 9;
+    const auto aligned = prepare(s);
+    // Non-negative integer offsets from the right-angle vertex with x + y + z <= 9.
+    EXPECT_EQ(std::count(aligned.solid.begin(), aligned.solid.end(), 1), 220);
+    size_t links = 0;
+    lattice::forEachWallLink(aligned, [&](int, int, int) { ++links; });
+    EXPECT_EQ(aligned.wallCuts.size(), links);
+    for (const auto& cut : aligned.wallCuts)
+    {
+        const auto p = cutPosition(aligned, cut);
+        ASSERT_NEAR(std::max({-p.x, -p.y, -p.z, p.x + p.y + p.z + 1}), 0.5, 1e-12);
+    }
     writeTetra(false);
     EXPECT_THROW(prepare(s), std::runtime_error);
     {
-        std::ofstream out(file, std::ios::binary);
+        std::ofstream out(file.path, std::ios::binary);
         std::array<char, 84> header{};
         header[83] = 0x7f;
         out.write(header.data(), header.size());
     }
     EXPECT_THROW(prepare(s), std::runtime_error);
-    std::filesystem::remove(file);
+}
+
+TEST(Geometry, StlMatchesAnalyticBoxOnBothGrids)
+{
+    const StlFile file;
+    const auto compare = [&](Vec3 size, int resolution, double azimuth, double elevation, bool refine,
+                             double scale = 1000) {
+        SCOPED_TRACE(::testing::Message()
+                     << size.x << ' ' << size.y << ' ' << size.z << " N=" << resolution
+                     << " angles=" << azimuth << ' ' << elevation << " refine=" << refine);
+        {
+            std::ofstream out(file.path);
+            out << "solid block\n";
+            writeBlock(out, size * (-scale / 2), size * (scale / 2));
+            out << "endsolid block\n";
+        }
+        Settings s;
+        s.shape = Shape::Box;
+        s.size = size;
+        s.resolution = resolution;
+        s.azimuth = azimuth;
+        s.elevation = elevation;
+        s.refine = refine;
+        const auto box = prepare(s);
+        s.shape = Shape::Stl;
+        s.stlPath = file.path;
+        const auto mesh = prepare(s);
+        const double tolerance = scale == 1000 ? 1e-12 : std::numeric_limits<float>::epsilon() * resolution;
+        checkSameWalls(mesh, box, tolerance);
+        if (refine)
+        {
+            ASSERT_TRUE(mesh.fine && box.fine);
+            checkSameWalls(*mesh.fine, *box.fine, tolerance);
+        }
+    };
+    for (double width : {0.499, 0.5, 0.501})
+    {
+        compare({1, width, 0.4}, 10, 0, 0, false);
+        compare({1, 0.4, width}, 10, 0, 0, false);
+    }
+    compare({1, 1, 1}, 9, 0, 90, false);
+    compare({1, 0.5, 0.4}, 14, 35, 20, false);
+    compare({1, 0.45, 0.4}, 10, 90, 0, true);
+    // In metres the STL reader rounds 0.35 down and 0.2 up to the nearest float.
+    compare({1, 0.7, 0.4}, 10, 0, 0, false, 1);
+    compare({1, 0.7, 0.4}, 10, 0, 0, true, 1);
+}
+
+TEST(Geometry, StlKeepsCavityOpenUpToItsInnerFaces)
+{
+    const StlFile file;
+    {
+        std::ofstream out(file.path);
+        out << "solid shell\n";
+        writeBlock(out, {-500, -500, -500}, {500, 500, 500});
+        // Reverse the winding for the inner shell.
+        writeBlock(out, {250, 250, 250}, {-250, -250, -250});
+        out << "endsolid shell\n";
+    }
+    Settings s;
+    s.shape = Shape::Stl;
+    s.stlPath = file.path;
+    s.resolution = 10;
+    const auto d = prepare(s);
+    // Only the four layers strictly between -0.25 and 0.25 belong to the cavity on each axis.
+    EXPECT_EQ(std::count(d.solid.begin(), d.solid.end(), 1), 10 * 10 * 10 - 4 * 4 * 4);
+    EXPECT_FALSE(d.solid[d.index(30, 20, 20)]);
+    for (const auto& cut : d.wallCuts)
+    {
+        const auto p = cutPosition(d, cut);
+        const double radius = std::max({std::abs(p.x), std::abs(p.y), std::abs(p.z)});
+        ASSERT_NEAR(radius, radius < 0.4 ? 0.25 : 0.5, 1e-12);
+    }
+}
+
+TEST(Geometry, StlUsesFirstHitEvenWhenLinkEndsOnAnotherSurface)
+{
+    const StlFile file;
+    {
+        std::ofstream out(file.path);
+        out << "solid blocks\n";
+        writeBlock(out, {-500, -200, -200}, {-470, 200, 200});
+        writeBlock(out, {-450, -200, -200}, {500, 200, 200});
+        out << "endsolid blocks\n";
+    }
+    Settings s;
+    s.shape = Shape::Stl;
+    s.stlPath = file.path;
+    s.resolution = 10;
+    const auto d = prepare(s);
+    // The +X link from -0.55 to -0.45 meets surfaces at -0.5, -0.47 and -0.45.
+    const int wall = d.index(25, d.ny / 2, d.nz / 2);
+    const auto hit = std::find_if(d.wallCuts.begin(), d.wallCuts.end(),
+                                  [&](const WallCut& cut) { return cut.wall == wall && cut.direction == 1; });
+    ASSERT_NE(hit, d.wallCuts.end());
+    EXPECT_NEAR(hit->fraction, 0.5, 1e-12);
 }
 
 TEST(Solver, ZeroAndInvalidSpeed)
@@ -186,7 +398,14 @@ TEST(Geometry, NozzleThroatFollowsStlAcrossGrids)
         EXPECT_NEAR(d.area, area, 0.001);
         // Check every transverse link from inside the cylindrical throat, including diagonals.
         int checked = 0;
+        size_t links = 0;
         lattice::forEachWallLink(d, [&](int wall, int fluid, int q) {
+            ASSERT_LT(links, d.wallCuts.size());
+            const auto& cut = d.wallCuts[links++];
+            ASSERT_EQ(cut.wall, wall);
+            ASSERT_EQ(cut.direction, q);
+            ASSERT_GT(cut.fraction, 0);
+            ASSERT_LE(cut.fraction, 1);
             const auto c = lattice::directions[q];
             const auto p = d.position(
                 {double(fluid % d.nx), double(fluid / d.nx % d.ny), double(fluid / (d.nx * d.ny))});
@@ -194,15 +413,12 @@ TEST(Geometry, NozzleThroatFollowsStlAcrossGrids)
             {
                 return;
             }
-            const auto cut = std::find_if(d.wallCuts.begin(), d.wallCuts.end(), [&](const WallCut& link) {
-                return link.wall == wall && link.direction == q;
-            });
-            ASSERT_NE(cut, d.wallCuts.end());
-            const double step = cut->fraction / n;
+            const double step = cut.fraction / n;
             // A 48-gon deviates from its circumcircle by up to 0.18 * (1 - cos(pi/48)).
             EXPECT_NEAR(std::hypot(p.y + step * c.y, p.z + step * c.z), 0.18, 0.0004);
             ++checked;
         });
+        EXPECT_EQ(d.wallCuts.size(), links);
         EXPECT_GT(checked, 0);
     }
 }
@@ -657,6 +873,25 @@ TEST_P(SphereGrid, DragWakeAndStationaryInterior)
 }
 
 INSTANTIATE_TEST_SUITE_P(Resolution, SphereGrid, ::testing::Values(10, 14, 20));
+
+TEST(Solver, BoxForcesAreInvariantUnderQuarterTurnAboutFlow)
+{
+    Settings s;
+    s.shape = Shape::Box;
+    s.size = {1, 0.5, 0.4};
+    s.resolution = 10;
+    const auto a = solve(prepare(s), s.speed);
+    std::swap(s.size.y, s.size.z);
+    const auto b = solve(prepare(s), s.speed);
+    ASSERT_GT(a.drag, 0);
+    const double tolerance = 1e-4 * a.drag;
+    EXPECT_NEAR(a.drag, b.drag, tolerance);
+    for (const auto* result : {&a, &b})
+    {
+        EXPECT_NEAR(result->sideForce, 0, tolerance);
+        EXPECT_NEAR(result->lift, 0, tolerance);
+    }
+}
 
 TEST(Solver, MirroredFlowReversesOnlyTheCorrespondingTransverseForce)
 {
