@@ -178,13 +178,14 @@ jobs:
 
       - name: Build and install VTK
         if: steps.vtk.outputs.cache-hit != 'true'
+        id: compile_vtk
         run: |
           mkdir -p build
           cmake -S deps/vtk-src -B deps/vtk-build -G Ninja -C .github/ci/vtk.cmake \
             -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64 \
             -DCMAKE_PREFIX_PATH="$QT_ROOT_DIR" -DCMAKE_INSTALL_PREFIX="$PWD/deps/vtk" \
-            2>&1 | tee build/macos-vtk.log
-          cmake --build deps/vtk-build --parallel 3 2>&1 | tee -a build/macos-vtk.log
+            2>&1 | tee build/macos-compile_vtk.log
+          cmake --build deps/vtk-build --parallel 3 2>&1 | tee -a build/macos-compile_vtk.log
           cmake --install deps/vtk-build
 
       - name: Cache installed VTK
@@ -203,6 +204,7 @@ jobs:
           persist-credentials: false
 
       - name: Build AeroLab and tests
+        id: build
         run: |
           mkdir -p build
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
@@ -212,11 +214,15 @@ jobs:
           cmake --build build --parallel 3 2>&1 | tee -a build/macos-build.log
 
       - name: Test the solver and geometry
+        id: solver
         run: |
           ctest --test-dir build -LE gui --no-tests=error --output-on-failure --timeout 600 \
             2>&1 | tee build/macos-solver.log
 
       - name: Test the viewer
+        id: viewer
+        env:
+          QT_SCALE_FACTOR: '0.75'
         run: |
           export AEROLAB_SCREENSHOTS="$PWD/build/screenshots"
           mkdir -p "$AEROLAB_SCREENSHOTS"
@@ -224,18 +230,20 @@ jobs:
             2>&1 | tee build/macos-viewer.log
 
       - name: Package and test the macOS app
+        id: package
+        if: "!cancelled() && steps.build.outcome == 'success'"
         run: bash .github/ci/package-macos.sh 2>&1 | tee build/macos-package.log
 
       - name: Report macOS diagnostics
         if: failure()
+        env:
+          JOB_STEPS: ${{ toJSON(steps) }}
         run: |
-          for log in build/macos-package.log build/macos-viewer.log build/macos-solver.log \
-            build/macos-build.log build/macos-vtk.log; do
-            if [[ -s "$log" ]]; then
-              message="$(tail -70 "$log" | sed 's/%/%25/g' | awk '{ printf "%s%%0A", $0 }')"
-              printf '::error title=%s::%s\n' "$log" "$message"
-              break
-            fi
+          for step in $(jq -r 'to_entries[] | select(.value.outcome == "failure") | .key' <<< "$JOB_STEPS"); do
+            log="build/macos-$step.log"
+            [[ -s "$log" ]] || continue
+            message="$(tail -70 "$log" | sed 's/%/%25/g' | awk '{ printf "%s%%0A", $0 }')"
+            printf '::error title=%s::%s\n' "$log" "$message"
           done
 
       - name: Upload diagnostics on failure

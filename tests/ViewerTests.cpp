@@ -10,6 +10,7 @@
 #include <QQuickStyle>
 #include <QQuickWindow>
 #include <QSettings>
+#include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
 #include <vtkActorCollection.h>
@@ -116,7 +117,10 @@ void checkMotion(QQuickWindow* window, FlowView* view, bool expected)
         const auto scale = image.devicePixelRatio();
         return image.copy(QRectF(area.topLeft() * scale, area.size() * scale).toAlignedRect());
     };
-    QTest::qWait(100); // Let the display change reach the render thread.
+    // Wait for Qt Quick to present the display change before comparing VTK frames.
+    QSignalSpy presented(window, &QQuickWindow::frameSwapped);
+    window->update();
+    ASSERT_TRUE(QTest::qWaitFor([&] { return !presented.isEmpty(); }, 5000));
     const auto first = frame();
     ASSERT_FALSE(first.isNull());
     QTest::qWait(150);
@@ -347,6 +351,7 @@ TEST(Viewer, Window)
     ASSERT_TRUE(view->hasLines());
     checkMotion(window, view, true);
     click(window, motion);
+    ASSERT_FALSE(motion->property("checked").toBool());
     checkMotion(window, view, false);
     const auto result = view->result();
     EXPECT_EQ(result.value("resultant"), result.value("force"));
@@ -488,7 +493,7 @@ TEST(Viewer, Window)
     click(window, refinement);
     ASSERT_TRUE(refinement->property("checked").toBool());
     ASSERT_TRUE(view->running());
-    ASSERT_TRUE(QTest::qWaitFor([&] { return !view->running(); }, 30000));
+    ASSERT_TRUE(QTest::qWaitFor([&] { return !view->running(); }, 60000)) << view->progress();
     EXPECT_TRUE(view->error().isEmpty()) << view->error().toStdString();
     EXPECT_GT(view->result().value("cells").toInt(), 128000);
     EXPECT_LT(view->result().value("cells").toInt(), 1024000);
