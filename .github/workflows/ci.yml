@@ -200,6 +200,9 @@ jobs:
           persist-credentials: false
 
       - name: Build AeroLab and tests
+        # The macOS 15 image defaults to Xcode 16, where std::stop_token is experimental.
+        env:
+          DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
         run: |
           mkdir -p build
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
@@ -209,13 +212,16 @@ jobs:
           cmake --build build --parallel 3 2>&1 | tee -a build/macos-build.log
 
       - name: Test the solver and geometry
-        run: ctest --test-dir build -LE gui --no-tests=error --output-on-failure --timeout 600
+        run: |
+          ctest --test-dir build -LE gui --no-tests=error --output-on-failure --timeout 600 \
+            2>&1 | tee build/macos-solver.log
 
       - name: Test the viewer
         run: |
           export AEROLAB_SCREENSHOTS="$PWD/build/screenshots"
           mkdir -p "$AEROLAB_SCREENSHOTS"
-          ctest --test-dir build -L gui --no-tests=error --output-on-failure
+          ctest --test-dir build -L gui --no-tests=error --output-on-failure \
+            2>&1 | tee build/macos-viewer.log
 
       - name: Package and test the macOS app
         run: bash .github/ci/package-macos.sh 2>&1 | tee build/macos-package.log
@@ -223,11 +229,11 @@ jobs:
       - name: Report macOS diagnostics
         if: failure()
         run: |
-          for log in build/macos-build.log build/Testing/Temporary/LastTest.log \
-            build/macos-package.log build/macos-launch.log; do
+          for log in build/macos-package.log build/macos-viewer.log build/macos-solver.log build/macos-build.log; do
             if [[ -s "$log" ]]; then
               message="$(tail -70 "$log" | sed 's/%/%25/g' | awk '{ printf "%s%%0A", $0 }')"
               printf '::error title=%s::%s\n' "$log" "$message"
+              break
             fi
           done
 
