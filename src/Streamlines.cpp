@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <numbers>
+#include <span>
 #include <stdexcept>
 
 namespace flow
@@ -14,7 +15,7 @@ double norm(Vec3 v)
     return std::sqrt(v.dot(v));
 }
 
-std::vector<double> curlMagnitude(const Domain& d, const std::vector<Vec3>& u, double speed)
+std::vector<double> curlMagnitude(const Grid& d, std::span<const Vec3> u, double speed)
 {
     std::vector<double> curl(u.size());
     const int stride = d.nx * d.ny;
@@ -41,17 +42,22 @@ std::vector<double> curlMagnitude(const Domain& d, const std::vector<Vec3>& u, d
 
 struct Field
 {
-    const Domain& d;
-    const std::vector<Vec3>& u;
-    const std::vector<double>& curl;
-    const std::vector<double>& pressure;
+    const Grid& d;
+    std::span<const Vec3> u;
+    std::span<const double> pressure;
     double speed;
+    std::vector<double> curl = curlMagnitude(d, u, speed);
+
+    bool contains(Vec3 p) const
+    {
+        return p.x >= 1 && p.y >= 1 && p.z >= 1 && p.x < d.nx - 2 && p.y < d.ny - 2 && p.z < d.nz - 2;
+    }
 
     // Interpolate at fractional lattice positions. A streamline must never
     // continue through the interior of a solid voxel.
     bool sample(Vec3 p, Vec3& tangent, double& spin, double& magnitude, double* localPressure = nullptr) const
     {
-        if (!(p.x >= 1 && p.y >= 1 && p.z >= 1 && p.x < d.nx - 2 && p.y < d.ny - 2 && p.z < d.nz - 2))
+        if (!contains(p))
         {
             return false;
         }
@@ -96,49 +102,61 @@ struct Field
         tangent = v * (1 / magnitude);
         return true;
     }
+};
 
-    std::vector<Sample> integrate(Vec3 seed, double distance) const
-    {
-        constexpr double step = 0.32;
-        Vec3 p = (seed - d.origin) * d.resolution;
-        double travelTime = 0;
-        std::vector<Sample> line;
-        for (int i = 0; i * step < distance * d.resolution; ++i)
+std::vector<Sample> integrate(const Field& base, const std::optional<Field>& fine, const Frame& frame,
+                              Vec3 seed, double distance)
+{
+    // Keep the trajectory in reference lengths. Select the level independently at the
+    // start and midpoint, and never fall back to a coarse fluid cell inside a fine wall.
+    const auto select = [&](Vec3 p, Vec3& node) -> const Field& {
+        if (fine)
         {
-            Vec3 tangent, midpoint;
-            double spin = 0, magnitude = 0, localPressure = 0;
-            if (!sample(p, tangent, spin, magnitude, pressure.empty() ? nullptr : &localPressure))
+            node = (p - fine->d.origin) * fine->d.resolution;
+            if (fine->contains(node))
             {
-                break;
-            }
-            const auto local = d.position(p);
-            if (local.x > 3.2 || local.x < -2.7)
-            {
-                break;
-            }
-            line.push_back({d.surface->frame.toWorld(local), spin, travelTime, localPressure});
-            if (!sample(p + tangent * (step / 2), midpoint, spin, magnitude))
-            {
-                break;
-            }
-            p = p + midpoint * step;
-            travelTime += (step / d.resolution) * (speed / magnitude);
-            if (i > 12 &&
-                norm(d.surface->frame.toWorld(d.position(p)) - line.front().point) < step / d.resolution)
-            {
-                break;
+                return *fine;
             }
         }
-        return line;
+        node = (p - base.d.origin) * base.d.resolution;
+        return base;
+    };
+    Vec3 p = seed;
+    double travelTime = 0;
+    std::vector<Sample> line;
+    for (double length = 0; length < distance && p.x <= 3.2 && p.x >= -2.7;)
+    {
+        Vec3 node, tangent, midpoint;
+        double spin = 0, magnitude = 0, localPressure = 0;
+        const auto& start = select(p, node);
+        if (!start.sample(node, tangent, spin, magnitude, start.pressure.empty() ? nullptr : &localPressure))
+        {
+            break;
+        }
+        line.push_back({frame.toWorld(p), spin, travelTime, localPressure});
+        const double step = 0.32 / start.d.resolution;
+        const auto& mid = select(p + tangent * (step / 2), node);
+        if (!mid.sample(node, midpoint, spin, magnitude))
+        {
+            break;
+        }
+        p = p + midpoint * step;
+        travelTime += step * (base.speed / magnitude);
+        length += step;
+        if (line.size() > 13 && norm(p - seed) < step)
+        {
+            break;
+        }
     }
-};
+    return line;
+}
 } // namespace
 
 Lines trace(const Domain& d, const std::vector<Vec3>& velocity, double speed,
             const std::vector<double>& pressure)
 {
     d.validate();
-    if (velocity.size() != d.solid.size() || (!pressure.empty() && pressure.size() != d.solid.size()))
+    if (velocity.size() != d.nodeCount() || (!pressure.empty() && pressure.size() != d.nodeCount()))
     {
         throw std::invalid_argument("FieldSizeMismatch");
     }
@@ -150,11 +168,21 @@ Lines trace(const Domain& d, const std::vector<Vec3>& velocity, double speed,
     {
         return {};
     }
-    const auto curl = curlMagnitude(d, velocity, speed);
-    const Field field{d, velocity, curl, pressure, speed};
+    const auto field = [&](const Grid& grid, size_t offset) {
+        const auto count = grid.solid.size();
+        const auto p =
+            pressure.empty() ? std::span<const double>{} : std::span(pressure).subspan(offset, count);
+        return Field{grid, std::span(velocity).subspan(offset, count), p, speed};
+    };
+    const auto base = field(d, 0);
+    std::optional<Field> fine;
+    if (d.fine)
+    {
+        fine.emplace(field(*d.fine, d.solid.size()));
+    }
     Lines lines;
     auto add = [&](Vec3 seed, double distance) {
-        auto line = field.integrate(seed, distance);
+        auto line = integrate(base, fine, d.surface->frame, seed, distance);
         if (line.size() >= 5)
         {
             lines.push_back(std::move(line));

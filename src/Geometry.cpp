@@ -233,13 +233,13 @@ double projectedArea(const Settings& s, Vec3 axis, vtkPolyData* mesh)
     return covered * dy * dz * length * length;
 }
 
-void prepareSphere(Domain& d)
+void prepareSphere(Grid& d, bool resolveWalls)
 {
-    // Keep the sphere independent of the orientation and tessellation of the render mesh.
-    // Half-integer node coordinates are exact in lattice units.
+    // Round the grid origin to exact half-integer lattice coordinates to preserve mirror symmetry.
+    const auto first = [&](double x) { return std::round(x * d.resolution - 0.5) + 0.5; };
+    const Vec3 origin{first(d.origin.x), first(d.origin.y), first(d.origin.z)};
     const auto position = [&](int i) {
-        return Vec3{i % d.nx + 0.5 - 3 * d.resolution, i / d.nx % d.ny + 0.5 - 2 * d.resolution,
-                    i / (d.nx * d.ny) + 0.5 - 2 * d.resolution};
+        return origin + Vec3{double(i % d.nx), double(i / d.nx % d.ny), double(i / (d.nx * d.ny))};
     };
     const double radiusSquared = 0.25 * d.resolution * d.resolution;
     for (int i = 0; i < static_cast<int>(d.solid.size()); ++i)
@@ -247,7 +247,10 @@ void prepareSphere(Domain& d)
         const auto p = position(i);
         d.solid[i] = p.dot(p) < radiusSquared;
     }
-    d.area = std::numbers::pi * d.length * d.length / 4;
+    if (!resolveWalls)
+    {
+        return;
+    }
     lattice::forEachWallLink(d, [&](int wall, int fluid, int q) {
         // First root of |p + t*v|^2 = r^2, including diagonal links.
         const auto p = position(fluid), v = position(wall) - p;
@@ -256,7 +259,7 @@ void prepareSphere(Domain& d)
     });
 }
 
-void findWallCuts(Domain& d, vtkPolyData* mesh)
+void findWallCuts(Grid& d, vtkPolyData* mesh)
 {
     // Both endpoints and the mesh are in the flow frame, in reference lengths.
     vtkNew<vtkStaticCellLocator> locator;
@@ -279,6 +282,74 @@ void findWallCuts(Domain& d, vtkPolyData* mesh)
         }
     });
 }
+
+void voxelize(Grid& d, vtkPolyData* mesh)
+{
+    const double h = 1.0 / d.resolution;
+    vtkNew<vtkPolyDataToImageStencil> stencil;
+    stencil->SetInputData(mesh);
+    stencil->SetOutputOrigin(d.origin.x, d.origin.y, d.origin.z);
+    stencil->SetOutputSpacing(h, h, h);
+    stencil->SetOutputWholeExtent(0, d.nx - 1, 0, d.ny - 1, 0, d.nz - 1);
+    stencil->Update();
+
+    for (int z = 0; z < d.nz; ++z)
+    {
+        for (int y = 0; y < d.ny; ++y)
+        {
+            int from, to, iter = 0;
+            while (stencil->GetOutput()->GetNextExtent(from, to, 0, d.nx - 1, y, z, iter))
+            {
+                if (from <= to)
+                {
+                    std::fill_n(d.solid.begin() + d.index(from, y, z), to - from + 1, 1);
+                }
+            }
+        }
+    }
+}
+
+RefinedGrid refinement(const Grid& base, Vec3 extent)
+{
+    const int n = base.resolution;
+    const int pad = (n + 1) / 2;
+    // Leave 1 L upstream, 1.5 L downstream and 0.5 L on each side of the bounding box.
+    const auto half = [n](double radius) { return static_cast<int>(std::ceil(radius * n)); };
+    const int x = half(extent.x) + n, y = half(extent.y) + pad, z = half(extent.z) + pad;
+    RefinedGrid f;
+    f.x0 = 3 * n - x;
+    f.y0 = 2 * n - y;
+    f.z0 = 2 * n - z;
+    f.nx = 2 * (2 * x + pad) + 2;
+    f.ny = 4 * y + 2;
+    f.nz = 4 * z + 2;
+    f.resolution = 2 * n;
+    // Fine centres are +/- 1/4 of a parent spacing from their parent. Index zero is a ghost.
+    f.origin = base.position({f.x0 - 0.75, f.y0 - 0.75, f.z0 - 0.75});
+    f.solid.resize(f.nx * f.ny * f.nz);
+    return f;
+}
+
+void checkWalls(const Grid& g, int margin, const RefinedGrid* block = nullptr)
+{
+    const int x0 = (block ? block->x0 : 0) + margin, x1 = x0 + (block ? block->width() : g.nx) - 2 * margin;
+    const int y0 = (block ? block->y0 : 0) + margin, y1 = y0 + (block ? block->height() : g.ny) - 2 * margin;
+    const int z0 = (block ? block->z0 : 0) + margin, z1 = z0 + (block ? block->depth() : g.nz) - 2 * margin;
+    for (int z = 0; z < g.nz; ++z)
+    {
+        for (int y = 0; y < g.ny; ++y)
+        {
+            const auto row = g.solid.begin() + g.index(0, y, z);
+            const bool edge = y < y0 || z < z0 || y >= y1 || z >= z1;
+            const auto solid = [](auto cell) { return cell != 0; };
+            if (std::any_of(row, row + (edge ? g.nx : x0), solid) ||
+                (!edge && std::any_of(row + x1, row + g.nx, solid)))
+            {
+                throw std::invalid_argument("BoundaryContact");
+            }
+        }
+    }
+}
 } // namespace
 
 void Domain::validate() const
@@ -289,20 +360,29 @@ void Domain::validate() const
     {
         throw std::invalid_argument("InvalidDomain");
     }
-
-    // Every solid node must have all 18 lattice neighbours inside the domain.
-    for (int z = 0; z < nz; ++z)
+    if (fine)
     {
-        for (int y = 0; y < ny; ++y)
+        const auto& f = *fine;
+        const auto fits = [](int start, int count, int limit) {
+            return count >= 12 && count % 2 == 0 && start >= 2 && start <= limit - 2 - (count - 2) / 2;
+        };
+        if (f.resolution != 2 * resolution || !fits(f.x0, f.nx, nx) || !fits(f.y0, f.ny, ny) ||
+            !fits(f.z0, f.nz, nz) || f.solid.size() != static_cast<size_t>(f.nx * f.ny * f.nz))
         {
-            const auto row = solid.begin() + index(0, y, z);
-            const bool edge = !y || !z || y == ny - 1 || z == nz - 1;
-            if (row[0] || row[nx - 1] ||
-                (edge && std::any_of(row, row + nx, [](auto cell) { return cell != 0; })))
-            {
-                throw std::invalid_argument("BoundaryContact");
-            }
+            throw std::invalid_argument("InvalidDomain");
         }
+        const auto shift = f.origin - position({f.x0 - 0.75, f.y0 - 0.75, f.z0 - 0.75});
+        if (!(shift.dot(shift) < 1e-24))
+        {
+            throw std::invalid_argument("InvalidDomain");
+        }
+        // Two coarse layers overlap the fine grid. All walls must be strictly inside them.
+        checkWalls(*this, 2, &f);
+        checkWalls(f, 5);
+    }
+    else
+    {
+        checkWalls(*this, 1);
     }
 }
 
@@ -341,20 +421,24 @@ Domain prepare(const Settings& s)
     const int n = s.resolution;
     const double h = 1.0 / n;
     const double length = s.shape == Shape::Box ? std::max({s.size.x, s.size.y, s.size.z}) : s.size.x;
-    Domain d{8 * n,
-             4 * n,
-             4 * n,
-             n,
-             {-3 + h / 2, -2 + h / 2, -2 + h / 2},
-             length,
-             0,
-             {},
-             extractSurface(mesh, frame),
-             {}};
+    Domain d;
+    d.nx = 8 * n;
+    d.ny = d.nz = 4 * n;
+    d.resolution = n;
+    d.origin = {-3 + h / 2, -2 + h / 2, -2 + h / 2};
+    d.length = length;
+    d.surface = extractSurface(mesh, frame);
     d.solid.resize(d.nx * d.ny * d.nz);
     if (s.shape == Shape::Sphere)
     {
-        prepareSphere(d);
+        d.area = std::numbers::pi * length * length / 4;
+        prepareSphere(d, !s.refine);
+        if (s.refine)
+        {
+            d.fine = refinement(d, {0.5, 0.5, 0.5});
+            prepareSphere(*d.fine, true);
+        }
+        d.validate();
         return d;
     }
 
@@ -368,34 +452,22 @@ Domain prepare(const Settings& s)
     }
     points->Modified();
 
-    vtkNew<vtkPolyDataToImageStencil> stencil;
-    stencil->SetInputData(mesh);
-    stencil->SetOutputOrigin(d.origin.x, d.origin.y, d.origin.z);
-    stencil->SetOutputSpacing(h, h, h);
-    stencil->SetOutputWholeExtent(0, d.nx - 1, 0, d.ny - 1, 0, d.nz - 1);
-    stencil->Update();
-
-    for (int z = 0; z < d.nz; ++z)
+    voxelize(d, mesh);
+    if (s.refine)
     {
-        for (int y = 0; y < d.ny; ++y)
-        {
-            int from, to, iter = 0;
-            while (stencil->GetOutput()->GetNextExtent(from, to, 0, d.nx - 1, y, z, iter))
-            {
-                if (from <= to)
-                {
-                    std::fill_n(d.solid.begin() + d.index(from, y, z), to - from + 1, 1);
-                }
-            }
-        }
+        mesh->GetBounds(bounds);
+        const auto extent = [&](int i) { return std::max(std::abs(bounds[i]), std::abs(bounds[i + 1])); };
+        d.fine = refinement(d, {extent(0), extent(2), extent(4)});
+        voxelize(*d.fine, mesh);
     }
-    if (std::none_of(d.solid.begin(), d.solid.end(), [](auto cell) { return cell != 0; }))
+    Grid& walls = d.fine ? static_cast<Grid&>(*d.fine) : d;
+    if (std::none_of(walls.solid.begin(), walls.solid.end(), [](auto cell) { return cell != 0; }))
     {
         throw std::runtime_error("UnresolvedShape");
     }
     d.area = projectedArea(s, frame.axial, mesh);
     d.validate();
-    findWallCuts(d, mesh);
+    findWallCuts(walls, mesh);
     return d;
 }
 } // namespace flow

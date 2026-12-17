@@ -46,6 +46,7 @@ struct Settings
     double azimuth = 0;       // degrees from +X towards +Y
     double elevation = 0;     // degrees towards +Z
     int resolution = 10;      // cells per longest dimension
+    bool refine = false;      // halve cell size around the body and in the near wake
 };
 
 inline constexpr double airDensity = 1.225;          // kg/m^3
@@ -66,19 +67,39 @@ struct WallCut
     double fraction; // distance from the fluid node to the surface, in link lengths
 };
 
-struct Domain
+struct Grid
 {
     int nx = 0, ny = 0, nz = 0;
     int resolution = 0;
-    Vec3 origin;       // position of the first node in the flow frame, in reference lengths
-    double length = 0; // reference length in metres
-    double area = 0;   // projected area normal to the flow in m^2
+    Vec3 origin; // position of the first node in the flow frame, in reference lengths
     std::vector<std::uint8_t> solid;
-    std::shared_ptr<const Surface> surface;
     std::vector<WallCut> wallCuts; // ordered by (wall, direction), missing links use halfway reflection
 
     int index(int x, int y, int z) const { return (z * ny + y) * nx + x; }
     Vec3 position(Vec3 node) const { return origin + node * (1.0 / resolution); }
+};
+
+struct RefinedGrid : Grid
+{
+    // First covered parent cell. One fine ghost layer surrounds the 2x2x2 children.
+    int x0 = 0, y0 = 0, z0 = 0;
+    int width() const { return (nx - 2) / 2; }
+    int height() const { return (ny - 2) / 2; }
+    int depth() const { return (nz - 2) / 2; }
+    bool covers(int x, int y, int z) const
+    {
+        return x >= x0 && x < x0 + width() && y >= y0 && y < y0 + height() && z >= z0 && z < z0 + depth();
+    }
+};
+
+struct Domain : Grid
+{
+    double length = 0; // reference length in metres
+    double area = 0;   // projected area normal to the flow in m^2
+    std::shared_ptr<const Surface> surface;
+    std::optional<RefinedGrid> fine;
+
+    std::size_t nodeCount() const { return solid.size() + (fine ? fine->solid.size() : 0); }
     void validate() const;
 };
 
@@ -99,6 +120,7 @@ struct Result
     double reynolds = 0;
     double fluctuation = 0; // RMS of drag about the mean in N
     int steps = 0;
+    // The base grid comes first, followed by the optional fine grid including its ghost layer.
     std::vector<Vec3> velocity;   // in the flow frame, m/s
     std::vector<double> pressure; // final p - p_inlet in Pa. Ignore solid nodes (stored as zero).
     double dynamicPressure = 0;   // free-stream dynamic pressure, Pa

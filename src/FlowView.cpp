@@ -93,7 +93,7 @@ void FlowView::cancel()
 }
 
 void FlowView::simulate(int shape, const QUrl& file, double xMm, double yMm, double zMm, double speed,
-                        double azimuth, double elevation, int resolution)
+                        double azimuth, double elevation, int resolution, bool refine)
 {
     cancellation_.request_stop();
     pool_.clear();
@@ -104,7 +104,8 @@ void FlowView::simulate(int shape, const QUrl& file, double xMm, double yMm, dou
                                   speed,
                                   azimuth,
                                   elevation,
-                                  resolution};
+                                  resolution,
+                                  refine};
     // Compress the inlet speed range for playback. Local speed ratios stay unchanged.
     playbackRate_ = std::sqrt(std::max(0.0, speed) / 12.0);
     running_ = true;
@@ -162,15 +163,29 @@ void FlowView::calculate(const flow::Settings& settings, std::stop_token stop)
         {
             return;
         }
-        // Node zero is on the inlet. Ignore the placeholder values inside the body.
+        // Exclude solid placeholders, covered parents and fine ghost nodes from the colour range.
         double pMin = r.pressure.front(), pMax = pMin;
-        for (size_t i = 0; i < r.pressure.size(); ++i)
-        {
-            if (!d.solid[i])
+        const auto includePressure = [&](const flow::Grid& grid, size_t offset, int margin) {
+            for (int z = margin; z < grid.nz - margin; ++z)
             {
-                pMin = std::min(pMin, r.pressure[i]);
-                pMax = std::max(pMax, r.pressure[i]);
+                for (int y = margin; y < grid.ny - margin; ++y)
+                {
+                    for (int x = margin; x < grid.nx - margin; ++x)
+                    {
+                        const int i = grid.index(x, y, z);
+                        if (!grid.solid[i] && !(offset == 0 && d.fine && d.fine->covers(x, y, z)))
+                        {
+                            pMin = std::min(pMin, r.pressure[offset + i]);
+                            pMax = std::max(pMax, r.pressure[offset + i]);
+                        }
+                    }
+                }
             }
+        };
+        includePressure(d, 0, 0);
+        if (d.fine)
+        {
+            includePressure(*d.fine, d.solid.size(), 1);
         }
         Snapshot state{d.surface,          makeLines(r.velocity, r.pressure),
                        settings.speed > 0, std::max(std::abs(pMin), std::abs(pMax)),
@@ -187,7 +202,7 @@ void FlowView::calculate(const flow::Settings& settings, std::stop_token stop)
                            {"re", r.reynolds},
                            {"rms", r.fluctuation},
                            {"steps", r.steps},
-                           {"cells", static_cast<int>(d.solid.size())}};
+                           {"cells", static_cast<int>(d.nodeCount())}};
         if (r.liftCoefficient && r.sideCoefficient)
         {
             values.insert("cl", *r.liftCoefficient);

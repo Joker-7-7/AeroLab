@@ -1,5 +1,6 @@
 #include "Flow.hpp"
 #include "Lattice.hpp"
+#include "Refinement.hpp"
 
 #include <gtest/gtest.h>
 
@@ -11,6 +12,7 @@
 #include <iostream>
 #include <limits>
 #include <numbers>
+#include <numeric>
 
 using namespace flow;
 
@@ -204,6 +206,144 @@ TEST(Geometry, NozzleThroatFollowsStlAcrossGrids)
     }
 }
 
+TEST(Refinement, LocalWallsMatchUniformFineGrid)
+{
+    Settings s;
+    s.stlPath = "examples/Nozzle.stl";
+    for (const auto shape : {Shape::Sphere, Shape::Box, Shape::Stl})
+    {
+        SCOPED_TRACE(static_cast<int>(shape));
+        s.shape = shape;
+        s.azimuth = shape == Shape::Box ? 35 : 0;
+        s.elevation = shape == Shape::Box ? 20 : 0;
+        s.resolution = 10;
+        s.refine = true;
+        const auto d = prepare(s);
+        ASSERT_TRUE(d.fine);
+        EXPECT_TRUE(d.wallCuts.empty());
+        const auto& f = *d.fine;
+        EXPECT_EQ(f.resolution, 2 * d.resolution);
+        s.resolution = 20;
+        s.refine = false;
+        const auto full = prepare(s);
+        EXPECT_FALSE(full.fine);
+        EXPECT_LT(d.nodeCount(), full.nodeCount());
+        EXPECT_DOUBLE_EQ(d.area, full.area);
+        EXPECT_EQ(std::count(f.solid.begin(), f.solid.end(), 1),
+                  std::count(full.solid.begin(), full.solid.end(), 1));
+        ASSERT_FALSE(f.wallCuts.empty());
+        ASSERT_EQ(f.wallCuts.size(), full.wallCuts.size());
+        for (size_t i = 0; i < f.wallCuts.size(); ++i)
+        {
+            const auto& cut = f.wallCuts[i];
+            const int x = cut.wall % f.nx, y = cut.wall / f.nx % f.ny, z = cut.wall / (f.nx * f.ny);
+            ASSERT_EQ(full.wallCuts[i].wall,
+                      full.index(2 * f.x0 + x - 1, 2 * f.y0 + y - 1, 2 * f.z0 + z - 1));
+            ASSERT_EQ(full.wallCuts[i].direction, cut.direction);
+            ASSERT_NEAR(full.wallCuts[i].fraction, cut.fraction, 1e-6);
+        }
+    }
+}
+
+TEST(Refinement, ResolvesThinWallAndRejectsMisalignedOrObstructedInterface)
+{
+    Settings s;
+    s.shape = Shape::Box;
+    s.size = {1, 0.06, 1};
+    EXPECT_THROW(prepare(s), std::runtime_error);
+    s.refine = true;
+    auto d = prepare(s);
+    ASSERT_TRUE(d.fine);
+    auto& f = *d.fine;
+    EXPECT_EQ(std::count(d.solid.begin(), d.solid.end(), 1), 0);
+    EXPECT_FALSE(f.wallCuts.empty());
+    f.solid[f.index(4, f.ny / 2, f.nz / 2)] = 1;
+    EXPECT_THROW(solve(d, 1), std::invalid_argument);
+    f.solid[f.index(4, f.ny / 2, f.nz / 2)] = 0;
+    d.solid[d.index(1, 1, 1)] = 1;
+    EXPECT_THROW(d.validate(), std::invalid_argument);
+    d.solid[d.index(1, 1, 1)] = 0;
+    ++f.x0;
+    EXPECT_THROW(d.validate(), std::invalid_argument);
+    --f.x0;
+    f.solid.pop_back();
+    EXPECT_THROW(d.validate(), std::invalid_argument);
+}
+
+TEST(Refinement, TransfersLinearDensityAcrossAllFacesAndHalfSteps)
+{
+    Settings s;
+    s.resolution = 6;
+    s.refine = true;
+    const auto d = prepare(s);
+    const auto& f = *d.fine;
+    const lattice::Coupling coupling(d, f, 0.6f, 0.7f);
+    const auto density = [](Vec3 p) { return 1 + .01 * p.x + .02 * p.y + .03 * p.z; };
+    const auto linear = [&](const Grid& g) {
+        std::vector<lattice::Populations> values(g.solid.size());
+        for (int i = 0; i < int(values.size()); ++i)
+        {
+            const auto p = g.position({double(i % g.nx), double(i / g.nx % g.ny), double(i / (g.nx * g.ny))});
+            const float rho = static_cast<float>(density(p));
+            for (int q = 0; q < 19; ++q)
+            {
+                values[i][q] = rho / (q == 0 ? 3 : q <= 6 ? 18 : 36);
+            }
+            values[i][1] += 0.01f * rho;
+            values[i][2] -= 0.01f * rho;
+        }
+        return values;
+    };
+    const auto mass = [](const auto& a) { return std::accumulate(a.begin(), a.end(), 0.0); };
+    const auto momentum = [](const auto& a) {
+        double jx = 0;
+        for (int q = 0; q < 19; ++q)
+        {
+            jx += a[q] * lattice::directions[q].x;
+        }
+        return jx;
+    };
+    auto coarse = linear(d);
+    auto fine = linear(f);
+    const auto previous = fine;
+    for (auto& value : coarse)
+    {
+        value[0] += .04f;
+    }
+    coupling.fillGhosts(coarse, fine, previous);
+    for (int z = 0; z < f.nz; ++z)
+    {
+        for (int y = 0; y < f.ny; ++y)
+        {
+            for (int x = 0; x < f.nx; ++x)
+            {
+                const int i = f.index(x, y, z);
+                const bool edge = !x || !y || !z || x == f.nx - 1 || y == f.ny - 1 || z == f.nz - 1;
+                ASSERT_NEAR(mass(fine[i]), mass(previous[i]) + (edge ? .02 : 0), 1e-6);
+                ASSERT_NEAR(momentum(fine[i]), momentum(previous[i]), 1e-6);
+            }
+        }
+    }
+    coupling.restrictToCoarse(fine, coarse);
+    for (int z = 0; z < f.depth(); ++z)
+    {
+        for (int y = 0; y < f.height(); ++y)
+        {
+            for (int x = 0; x < f.width(); ++x)
+            {
+                if (std::min({x, y, z, f.width() - 1 - x, f.height() - 1 - y, f.depth() - 1 - z}) >= 2)
+                {
+                    continue;
+                }
+                const int i = d.index(f.x0 + x, f.y0 + y, f.z0 + z);
+                const auto p = d.position({double(f.x0 + x), double(f.y0 + y), double(f.z0 + z)});
+                ASSERT_NEAR(mass(coarse[i]), density(p), 2e-6);
+                ASSERT_NEAR(momentum(coarse[i]), 0.02 * density(p), 1e-6);
+            }
+        }
+    }
+}
+
 TEST(Solver, WallInterpolationConservesMassAndTransfersMomentum)
 {
     Domain d;
@@ -307,6 +447,96 @@ TEST(Solver, UniformFlowHasNoDragOrVorticity)
     const auto lines = trace(d, result.velocity, 10);
     ASSERT_FALSE(lines.empty());
     EXPECT_NEAR(lines.front().back().vorticity, 0, 0.001);
+}
+
+TEST(Refinement, PreservesFreeStreamAndHandlesCancellation)
+{
+    Settings s;
+    s.resolution = 6;
+    s.refine = true;
+    auto d = prepare(s);
+    const auto still = solve(d, 0);
+    EXPECT_EQ(still.velocity.size(), d.nodeCount());
+    EXPECT_EQ(still.pressure.size(), d.nodeCount());
+    EXPECT_TRUE(trace(d, still.velocity, 0, still.pressure).empty());
+    std::stop_source stop;
+    const auto cancelled = solve(d, s.speed, stop.get_token(), [&](int, const auto* preview) {
+        if (preview)
+        {
+            EXPECT_EQ(preview->size(), d.nodeCount());
+            EXPECT_FALSE(trace(d, *preview, s.speed).empty());
+            stop.request_stop();
+        }
+    });
+    ASSERT_TRUE(stop.stop_requested());
+    EXPECT_TRUE(cancelled.velocity.empty());
+    EXPECT_TRUE(cancelled.pressure.empty());
+
+    std::ranges::fill(d.solid, 0);
+    std::ranges::fill(d.fine->solid, 0);
+    const auto result = solve(d, s.speed);
+    EXPECT_EQ(result.drag, 0);
+    ASSERT_EQ(result.velocity.size(), d.nodeCount());
+    ASSERT_EQ(result.pressure.size(), d.nodeCount());
+    for (size_t i = 0; i < d.nodeCount(); ++i)
+    {
+        ASSERT_NEAR(result.pressure[i], 0, 0.1);
+        const auto error = result.velocity[i] - Vec3{s.speed, 0, 0};
+        ASSERT_LT(error.dot(error), 0.005 * 0.005);
+    }
+}
+
+TEST(Refinement, SphereForceUsesFineStepAndWakeReachesCoarseGrid)
+{
+    Settings s;
+    s.resolution = 6;
+    const auto coarse = solve(prepare(s), s.speed);
+    s.refine = true;
+    const auto d = prepare(s);
+    const auto local = solve(d, s.speed);
+    s.refine = false;
+    s.resolution *= 2;
+    const auto full = solve(prepare(s), s.speed);
+    EXPECT_EQ(local.steps, coarse.steps);
+    EXPECT_EQ(local.reynolds, full.reynolds);
+    EXPECT_DOUBLE_EQ(local.lift, 0);
+    EXPECT_DOUBLE_EQ(local.sideForce, 0);
+    EXPECT_NEAR(local.drag, full.drag, 0.12 * full.drag);
+    EXPECT_LT(std::abs(local.coefficient - full.coefficient),
+              std::abs(coarse.coefficient - full.coefficient));
+    const auto& f = *d.fine;
+    const int wake = d.index(f.x0 + f.width() + 1, d.ny / 2, d.nz / 2);
+    EXPECT_LT(local.velocity[wake].x, 0.95 * s.speed);
+    EXPECT_FALSE(trace(d, local.velocity, s.speed, local.pressure).empty());
+}
+
+TEST(Refinement, StreamlinesUseLocalValuesAndCannotCrossFineWalls)
+{
+    Settings s;
+    s.refine = true;
+    auto d = prepare(s);
+    std::ranges::fill(d.solid, 0);
+    std::vector<Vec3> velocity(d.nodeCount(), Vec3{1, 0, 0});
+    std::vector<double> pressure(d.nodeCount(), -3);
+    std::fill(pressure.begin() + d.solid.size(), pressure.end(), 7);
+    std::fill(velocity.begin() + d.solid.size(), velocity.end(), Vec3{2, 0, 0});
+    const auto lines = trace(d, velocity, 1, pressure);
+    const auto axis = std::find_if(lines.begin(), lines.end(), [](const auto& line) {
+        return line.front().point.y == 0 && line.front().point.z == 0;
+    });
+    ASSERT_NE(axis, lines.end());
+    EXPECT_NEAR(axis->front().pressure, -3, 1e-10);
+    ASSERT_GT(axis->size(), 2);
+    const auto& last = axis->back();
+    const auto& before = (*axis)[axis->size() - 2];
+    EXPECT_NEAR(last.pressure, 7, 1e-10);
+    EXPECT_NEAR(last.point.x, -0.5, 1.0 / d.fine->resolution);
+    EXPECT_NEAR(last.point.x - before.point.x, 0.32 / d.fine->resolution, 1e-10);
+    EXPECT_NEAR(last.travelTime - before.travelTime, (last.point.x - before.point.x) / 2, 1e-10);
+    pressure.resize(d.solid.size());
+    EXPECT_THROW(trace(d, velocity, 1, pressure), std::invalid_argument);
+    velocity.resize(d.solid.size());
+    EXPECT_THROW(trace(d, velocity, 1), std::invalid_argument);
 }
 
 class SphereGrid : public ::testing::TestWithParam<int>

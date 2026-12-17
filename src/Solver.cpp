@@ -1,5 +1,6 @@
 #include "Flow.hpp"
 #include "Lattice.hpp"
+#include "Refinement.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -14,7 +15,7 @@ namespace flow::lattice
 {
 // Bouzidi interpolation along the link. Choose all samples before stepping so that
 // the streaming loop reads only fluid populations, even in a one-cell gap.
-WallLink makeLink(const Domain& d, int wall, int fluid, int q, double fraction)
+WallLink makeLink(const Grid& d, int wall, int fluid, int q, double fraction)
 {
     const int opposite = q % 2 ? q + 1 : q - 1;
     WallLink link{fluid, wall, q, opposite, fluid, fluid, q};
@@ -173,7 +174,7 @@ bool collide(const Populations& in, Populations& out, float tau, float accelerat
     return true;
 }
 
-std::vector<WallLink> wallLinks(const Domain& d)
+std::vector<WallLink> wallLinks(const Grid& d)
 {
     std::vector<WallLink> links;
     links.reserve(d.wallCuts.size());
@@ -196,113 +197,47 @@ std::vector<WallLink> wallLinks(const Domain& d)
     return links;
 }
 
-std::vector<Vec3> extractFields(const Domain& d, const std::vector<Populations>& f, double velocityUnit,
-                                std::span<double> pressure = {})
+struct Level
 {
-    std::vector<Vec3> u(f.size());
-    // D3Q19 has c_s^2 = 1/3 and the imposed free-stream density is 1 in lattice units.
-    const double pressureScale = airDensity * velocityUnit * velocityUnit / 3;
-    for (size_t i = 0; i < f.size(); ++i)
-    {
-        if (!d.solid[i])
-        {
-            const auto m = moments(f[i]);
-            u[i] = Vec3{m.jx, m.jy, m.jz} * (velocityUnit / m.rho);
-            if (!pressure.empty())
-            {
-                pressure[i] = (m.rho - 1.0) * pressureScale;
-            }
-        }
-    }
-    return u;
-}
-} // namespace
-
-Result solve(const Domain& d, double speed, std::stop_token stop, Progress report)
-{
-    d.validate();
-    if (speed != 0 && !(speed >= 0.1 && speed <= 70))
-    {
-        throw std::invalid_argument("SpeedOutOfRange");
-    }
-    if (stop.stop_requested())
-    {
-        return {};
-    }
-    Result result;
-    if (speed == 0)
-    {
-        result.velocity.resize(d.solid.size());
-        result.pressure.resize(d.solid.size());
-        return result;
-    }
-
-    result.reynolds = speed * d.length / kinematicViscosity;
-    const double dx = d.length / d.resolution;
-    // Keep Mach small and match the physical Reynolds number with nu_l = (tau-0.5)/3.
-    const float inlet = static_cast<float>(std::min(0.055, 0.12 * result.reynolds / d.resolution));
-    const float tau = static_cast<float>(0.5 + 3 * inlet * d.resolution / result.reynolds);
-    const double velocityUnit = speed / inlet;
-    const double forceUnit = airDensity * dx * dx * velocityUnit * velocityUnit;
-    const int steps = static_cast<int>(std::ceil(6.0 * d.resolution / std::max(0.015f, inlet)));
-    const int averaging = 2 * (steps / 6);
-
-    const auto rest = reconstruct({1, 0, 0, 0, 0, 0, 0, 0, 0, 0});
-    std::vector<Populations> current(d.solid.size(), rest), next = current;
-    std::vector<int> farField;
-    for (int z = 0; z < d.nz; ++z)
-    {
-        for (int y = 0; y < d.ny; ++y)
-        {
-            for (int x = 0; x < d.nx; ++x)
-            {
-                if (!x || !y || !z || y == d.ny - 1 || z == d.nz - 1)
-                {
-                    farField.push_back(d.index(x, y, z));
-                }
-            }
-        }
-    }
-    const int rampSteps = steps / 6;
+    const Grid& d;
+    float tau;
+    std::vector<Populations> current, next;
     std::array<int, 19> offsets{};
-    for (int q = 0; q < 19; ++q)
+    std::vector<WallLink> links;
+    std::vector<std::uint8_t> skip;
+
+    Level(const Grid& grid, float relaxation, const RefinedGrid* covered = nullptr)
+        : d(grid), tau(relaxation), current(d.solid.size(), reconstruct({1, 0, 0, 0, 0, 0, 0, 0, 0, 0})),
+          next(current), skip(d.solid)
     {
-        const auto c = directions[q];
-        offsets[q] = d.index(c.x, c.y, c.z);
-    }
-    const auto links = wallLinks(d);
-    Vec3 sum;
-    double sumSquaredDrag = 0;
-    float previousInlet = 0;
-    int previous = 0;
-#ifdef _OPENMP
-    const int threads = std::min(8, omp_get_max_threads());
-#endif
-    for (int step = 1; step <= steps; ++step)
-    {
-        if (stop.stop_requested())
+        for (int q = 0; q < 19; ++q)
         {
-            return {};
+            const auto c = directions[q];
+            offsets[q] = d.index(c.x, c.y, c.z);
+        }
+        if (!covered)
+        {
+            links = wallLinks(d);
+            return;
         }
 
-        // A sudden start excites a slowly decaying odd/even pressure mode at the wall.
-        float acceleration = 0;
-        if (step <= rampSteps + 1)
+        // All solid surfaces are inside the fine block. The coarse prediction needs only
+        // its outermost covered layer to interpolate the half-time ghost populations.
+        const auto& f = *covered;
+        for (int z = 1; z < f.depth() - 1; ++z)
         {
-            const float t = std::min(1.f, float(step) / rampSteps);
-            const float u = inlet * t * t * (3 - 2 * t);
-            acceleration = u - previousInlet;
-            previousInlet = u;
-            const auto eq = reconstruct({1, u, 0, 0, u * u, 0, 0, 0, 0, 0});
-            for (const int i : farField)
+            for (int y = 1; y < f.height() - 1; ++y)
             {
-                next[i] = eq;
+                const int start = d.index(f.x0 + 1, f.y0 + y, f.z0 + z);
+                std::fill_n(skip.begin() + start, f.width() - 2, 1);
             }
         }
+    }
 
+    Vec3 advance(float acceleration, bool measure, bool outer)
+    {
         // Interpolated bounce-back. Write reflected values into unused solid slots
         // before streaming, so each fluid site can pull all its populations unconditionally.
-        const bool measure = step > steps - averaging;
         Vec3 impulse;
         for (size_t i = 0; i < links.size();)
         {
@@ -324,15 +259,10 @@ Result solve(const Domain& d, double speed, std::stop_token stop, Progress repor
             } while (i < links.size() && links[i].fluid == fluid);
             current[fluid][0] = static_cast<float>(rest);
         }
-        if (measure)
-        {
-            sum = sum + impulse;
-            sumSquaredDrag += impulse.x * impulse.x;
-        }
 
-        // Equilibrium at inlet and far sides. Zero streamwise gradient at outlet.
         int invalid = 0;
 #ifdef _OPENMP
+        const int threads = std::min(8, omp_get_max_threads());
 #pragma omp parallel for schedule(static) num_threads(threads) reduction(| : invalid)
 #endif
         for (int z = 1; z < d.nz - 1; ++z)
@@ -342,7 +272,7 @@ Result solve(const Domain& d, double speed, std::stop_token stop, Progress repor
                 const int start = d.index(0, y, z);
                 for (int i = start + 1; i < start + d.nx - 1; ++i)
                 {
-                    if (d.solid[i])
+                    if (skip[i])
                     {
                         continue;
                     }
@@ -353,7 +283,10 @@ Result solve(const Domain& d, double speed, std::stop_token stop, Progress repor
                     }
                     invalid |= !collide(f, next[i], tau, acceleration);
                 }
-                next[start + d.nx - 1] = next[start + d.nx - 2];
+                if (outer)
+                {
+                    next[start + d.nx - 1] = next[start + d.nx - 2];
+                }
             }
         }
         if (invalid)
@@ -362,13 +295,206 @@ Result solve(const Domain& d, double speed, std::stop_token stop, Progress repor
         }
         current.swap(next);
 
+        return impulse;
+    }
+};
+
+std::vector<Vec3> extractFields(const Domain& d, const Level& base, const std::optional<Level>& fine,
+                                double velocityUnit, std::span<double> pressure = {})
+{
+    std::vector<Vec3> u(d.nodeCount());
+    const double pressureScale = airDensity * velocityUnit * velocityUnit / 3;
+    const auto extract = [&](const Level& level, size_t offset) {
+        for (size_t i = 0; i < level.current.size(); ++i)
+        {
+            if (!level.d.solid[i])
+            {
+                const auto m = moments(level.current[i]);
+                u[offset + i] = Vec3{m.jx, m.jy, m.jz} * (velocityUnit / m.rho);
+                if (!pressure.empty())
+                {
+                    pressure[offset + i] = (m.rho - 1.0) * pressureScale;
+                }
+            }
+        }
+    };
+    extract(base, 0);
+    if (!fine)
+    {
+        return u;
+    }
+
+    const auto& f = *d.fine;
+    extract(*fine, d.solid.size());
+    // Supply meaningful coarse samples inside the patch for existing consumers and
+    // centred derivatives at the seam. Never average solid pressure placeholders.
+    for (int z = 0; z < f.depth(); ++z)
+    {
+        for (int y = 0; y < f.height(); ++y)
+        {
+            for (int x = 0; x < f.width(); ++x)
+            {
+                const int parent = d.index(f.x0 + x, f.y0 + y, f.z0 + z);
+                if (d.solid[parent])
+                {
+                    continue;
+                }
+                Vec3 velocity;
+                double p = 0;
+                int count = 0;
+                for (int k = 0; k < 8; ++k)
+                {
+                    const int child =
+                        f.index(2 * x + 1 + (k & 1), 2 * y + 1 + ((k >> 1) & 1), 2 * z + 1 + (k >> 2));
+                    if (!f.solid[child])
+                    {
+                        const auto i = d.solid.size() + child;
+                        velocity = velocity + u[i];
+                        if (!pressure.empty())
+                        {
+                            p += pressure[i];
+                        }
+                        ++count;
+                    }
+                }
+                u[parent] = velocity * 0.125;
+                if (!pressure.empty())
+                {
+                    pressure[parent] = count ? p / count : 0;
+                }
+            }
+        }
+    }
+    return u;
+}
+} // namespace
+
+Populations lattice::rescale(const Populations& f, float factor)
+{
+    // Post-collision non-equilibrium stress scales as (tau - 1) * dt.
+    const auto m = moments(f);
+    const float inv = 1 / m.rho;
+    auto eq = reconstruct({m.rho, m.jx, m.jy, m.jz, m.jx * m.jx * inv, m.jy * m.jy * inv, m.jz * m.jz * inv,
+                           m.jx * m.jy * inv, m.jx * m.jz * inv, m.jy * m.jz * inv});
+    for (int q = 0; q < 19; ++q)
+    {
+        eq[q] += factor * (f[q] - eq[q]);
+    }
+    return eq;
+}
+
+Result solve(const Domain& d, double speed, std::stop_token stop, Progress report)
+{
+    d.validate();
+    if (speed != 0 && !(speed >= 0.1 && speed <= 70))
+    {
+        throw std::invalid_argument("SpeedOutOfRange");
+    }
+    if (stop.stop_requested())
+    {
+        return {};
+    }
+    Result result;
+    if (speed == 0)
+    {
+        result.velocity.resize(d.nodeCount());
+        result.pressure.resize(d.nodeCount());
+        return result;
+    }
+
+    result.reynolds = speed * d.length / kinematicViscosity;
+    const int ratio = d.fine ? 2 : 1;
+    const int wallResolution = ratio * d.resolution;
+    const double dx = d.length / wallResolution;
+    // Keep Mach small and match the physical Reynolds number with nu_l = (tau-0.5)/3.
+    const float inlet = static_cast<float>(std::min(0.055, 0.12 * result.reynolds / wallResolution));
+    const float tau = static_cast<float>(0.5 + 3 * inlet * d.resolution / result.reynolds);
+    const double velocityUnit = speed / inlet;
+    const double forceUnit = airDensity * dx * dx * velocityUnit * velocityUnit;
+    const int steps = static_cast<int>(std::ceil(6.0 * d.resolution / std::max(0.015f, inlet)));
+    const int averaging = 2 * (steps / 6);
+
+    Level base(d, tau, d.fine ? &*d.fine : nullptr);
+    std::optional<Level> fine;
+    std::optional<lattice::Coupling> coupling;
+    if (d.fine)
+    {
+        const float fineTau = static_cast<float>(0.5 + 3 * inlet * wallResolution / result.reynolds);
+        fine.emplace(*d.fine, fineTau);
+        coupling.emplace(d, *d.fine, tau, fineTau);
+    }
+    std::vector<int> farField;
+    for (int z = 0; z < d.nz; ++z)
+    {
+        for (int y = 0; y < d.ny; ++y)
+        {
+            for (int x = 0; x < d.nx; ++x)
+            {
+                if (!x || !y || !z || y == d.ny - 1 || z == d.nz - 1)
+                {
+                    farField.push_back(d.index(x, y, z));
+                }
+            }
+        }
+    }
+    const int rampSteps = steps / 6;
+    Vec3 sum;
+    double sumSquaredDrag = 0;
+    float previousInlet = 0;
+    int previous = 0;
+    for (int step = 1; step <= steps; ++step)
+    {
+        if (stop.stop_requested())
+        {
+            return {};
+        }
+
+        // A sudden start excites a slowly decaying odd/even pressure mode at the wall.
+        float acceleration = 0;
+        if (step <= rampSteps + 1)
+        {
+            const float t = std::min(1.f, float(step) / rampSteps);
+            const float u = inlet * t * t * (3 - 2 * t);
+            acceleration = u - previousInlet;
+            previousInlet = u;
+            const auto eq = reconstruct({1, u, 0, 0, u * u, 0, 0, 0, 0, 0});
+            for (const int i : farField)
+            {
+                base.next[i] = eq;
+            }
+        }
+
+        const bool measure = step > steps - averaging;
+        const auto accumulate = [&](Vec3 impulse) {
+            sum = sum + impulse;
+            sumSquaredDrag += impulse.x * impulse.x;
+        };
+        const auto impulse = base.advance(acceleration, measure && !fine, true);
+        if (fine)
+        {
+            // Coarse prediction, fine subcycling, then synchronize both levels at t + dt.
+            accumulate(fine->advance(0.5f * acceleration, measure, false));
+            if (stop.stop_requested())
+            {
+                return {};
+            }
+            coupling->fillGhosts(base.current, fine->current, fine->next);
+            accumulate(fine->advance(0.5f * acceleration, measure, false));
+            coupling->restrictToCoarse(fine->current, base.current);
+            coupling->fillGhosts(base.current, fine->current);
+        }
+        else
+        {
+            accumulate(impulse);
+        }
+
         const int percent = 100 * step / steps;
         if (report && percent > previous && percent < 100)
         {
             previous = percent;
             if (percent == 10 || percent == 48)
             {
-                const auto preview = extractFields(d, current, velocityUnit);
+                const auto preview = extractFields(d, base, fine, velocityUnit);
                 report(percent, &preview);
             }
             else
@@ -378,11 +504,12 @@ Result solve(const Domain& d, double speed, std::stop_token stop, Progress repor
         }
     }
 
-    const double meanDrag = sum.x / averaging;
+    const int samples = ratio * averaging;
+    const double meanDrag = sum.x / samples;
     result.drag = forceUnit * meanDrag;
-    result.sideForce = forceUnit * (sum.y / averaging);
-    result.lift = forceUnit * (sum.z / averaging);
-    const double dragVariance = sumSquaredDrag / averaging - meanDrag * meanDrag;
+    result.sideForce = forceUnit * (sum.y / samples);
+    result.lift = forceUnit * (sum.z / samples);
+    const double dragVariance = sumSquaredDrag / samples - meanDrag * meanDrag;
     result.fluctuation = forceUnit * std::sqrt(std::max(0.0, dragVariance));
     result.dynamicPressure = 0.5 * airDensity * speed * speed;
     const double referenceForce = result.dynamicPressure * d.area;
@@ -393,8 +520,8 @@ Result solve(const Domain& d, double speed, std::stop_token stop, Progress repor
     {
         result.liftToDrag = result.lift / result.drag;
     }
-    result.pressure.resize(d.solid.size());
-    result.velocity = extractFields(d, current, velocityUnit, result.pressure);
+    result.pressure.resize(d.nodeCount());
+    result.velocity = extractFields(d, base, fine, velocityUnit, result.pressure);
     result.steps = steps;
     return result;
 }

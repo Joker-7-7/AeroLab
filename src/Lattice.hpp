@@ -32,7 +32,7 @@ inline constexpr std::array<Direction, 19> directions{{{0, 0, 0},
                                                        {0, -1, 1}}};
 
 // A solid node is always at least one lattice step from the outer boundaries.
-inline void forEachWallLink(const Domain& d, auto visit)
+inline void forEachWallLink(const Grid& d, auto visit)
 {
     for (int wall = 0; wall < static_cast<int>(d.solid.size()); ++wall)
     {
@@ -74,5 +74,5 @@ struct WallLink
     }
 };
 
-WallLink makeLink(const Domain& d, int wall, int fluid, int q, double fraction);
+WallLink makeLink(const Grid& d, int wall, int fluid, int q, double fraction);
 } // namespace flow::lattice

@@ -24,7 +24,8 @@ find_package(VTK 9.3 REQUIRED COMPONENTS
 find_package(OpenMP QUIET COMPONENTS CXX)
 
 add_library(FlowCore
-    src/Flow.hpp src/Lattice.hpp src/Geometry.cpp src/Solver.cpp src/Streamlines.cpp)
+    src/Flow.hpp src/Lattice.hpp src/Geometry.cpp src/Solver.cpp src/Refinement.cpp src/Refinement.hpp
+    src/Streamlines.cpp)
 target_include_directories(FlowCore PUBLIC src)
 target_link_libraries(FlowCore PRIVATE VTK::CommonCore VTK::CommonDataModel
     VTK::FiltersCore VTK::FiltersSources VTK::IOGeometry VTK::ImagingStencil)

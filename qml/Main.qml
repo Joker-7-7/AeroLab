@@ -67,7 +67,7 @@ ApplicationWindow {
     function run() {
         delay.stop()
         view.simulate(shape, stl, dimX.value, dimY.value, dimZ.value,
-                      speed.value, azimuth.value, elevation.value, resolutions[quality])
+                      speed.value, azimuth.value, elevation.value, resolutions[quality], refinement.checked)
     }
     function change() {
         if (!initialized) return
@@ -319,7 +319,7 @@ ApplicationWindow {
                         ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
                         ColumnLayout {
                             width: scroller.availableWidth
-                            spacing: 12
+                            spacing: 8
                             Caption { text: qsTr("GEOMETRY") }
                             RowLayout {
                                 Layout.fillWidth: true
@@ -463,16 +463,30 @@ ApplicationWindow {
                                     }
                                 }
                             }
+                            Toggle {
+                                id: refinement
+                                objectName: "refinementToggle"
+                                text: qsTr("Local refinement ×2")
+                                checked: false
+                                onClicked: root.run()
+                                ToolTip.visible: hovered
+                                ToolTip.delay: 500
+                                ToolTip.text: qsTr("Halve the cell size around the model and in the near wake. This increases memory use and run time.")
+                            }
                             Label {
+                                Layout.fillWidth: true
+                                wrapMode: Text.WordWrap
                                 text: {
                                     const n = root.resolutions[root.quality]
-                                    return 8*n + " × " + 4*n + " × " + 4*n + "   ·   "
-                                        + qsTr("%1 nodes").arg((128*n*n*n).toLocaleString(root.locale, "f", 0))
+                                    const label = refinement.checked ? qsTr("%1 cells per model length").arg(2*n)
+                                                                     : 8*n + " × " + 4*n + " × " + 4*n
+                                    const count = refinement.checked ? root.numbers.cells : 128*n*n*n
+                                    if (count === undefined) return label
+                                    return label + "   ·   " + qsTr("%1 nodes").arg(count.toLocaleString(root.locale, "f", 0))
                                 }
                                 color: "#8da2ba"
                                 font.pixelSize: 12
                             }
-                            Item { implicitHeight: 1 }
                         }
                     }
                     Action {

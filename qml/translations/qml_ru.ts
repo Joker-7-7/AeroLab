@@ -195,6 +195,18 @@
         <translation>Детально</translation>
     </message>
     <message>
+        <source>Local refinement ×2</source>
+        <translation>Локальное сгущение ×2</translation>
+    </message>
+    <message>
+        <source>Halve the cell size around the model and in the near wake. This increases memory use and run time.</source>
+        <translation>Уменьшить шаг сетки вдвое у модели и в начале следа. Расчёт займёт больше времени и памяти.</translation>
+    </message>
+    <message>
+        <source>%1 cells per model length</source>
+        <translation>%1 ячеек на длину модели</translation>
+    </message>
+    <message>
         <source>%1 nodes</source>
         <translation>%1 узлов</translation>
     </message>
