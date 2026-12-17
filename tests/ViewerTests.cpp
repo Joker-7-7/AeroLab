@@ -7,11 +7,9 @@
 #include <QGuiApplication>
 #include <QLocale>
 #include <QQmlApplicationEngine>
-#include <QQuickItemGrabResult>
 #include <QQuickStyle>
 #include <QQuickWindow>
 #include <QSettings>
-#include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
 #include <vtkActorCollection.h>
@@ -112,15 +110,14 @@ QImage modelImage(QQuickWindow* window, FlowView* view)
 
 void checkMotion(QQuickWindow* window, FlowView* view, bool expected)
 {
-    // Capture only the VTK item. Its sibling QML controls can repaint over the viewport.
-    const auto frame = [view]() -> QImage {
-        const auto capture = view->grabToImage();
-        if (!capture)
-        {
-            return {};
-        }
-        QSignalSpy ready(capture.data(), &QQuickItemGrabResult::ready);
-        return ready.wait(5000) ? capture->image() : QImage{};
+    const auto frame = [=] {
+        const auto image = window->grabWindow();
+        const auto viewport = view->mapRectToScene(view->boundingRect());
+        // The middle quarter spans the flow from inlet to wake, clear of the QML overlays.
+        const auto inset = 0.375 * viewport.height();
+        const auto band = viewport.adjusted(0, inset, 0, -inset);
+        const auto scale = image.devicePixelRatio();
+        return image.copy(QRectF(band.topLeft() * scale, band.size() * scale).toAlignedRect());
     };
 
     // Allow a queued frame to finish, then require two consecutive matching observations.
