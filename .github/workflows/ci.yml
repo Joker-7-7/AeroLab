@@ -136,6 +136,9 @@ jobs:
     name: macOS / Apple Silicon
     runs-on: macos-15
     timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
     env:
       MACOSX_DEPLOYMENT_TARGET: '15.0'
       QT_VERSION: '6.10.3'
@@ -156,9 +159,9 @@ jobs:
           extra: '--timeout 45'
           cache: true
 
-      - name: Cache installed VTK
+      - name: Restore VTK
         id: vtk
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: deps/vtk
           key: vtk-macos15-arm64-qt${{ env.QT_VERSION }}-${{ env.VTK_REVISION }}-${{ hashFiles('.github/ci/vtk.cmake') }}
@@ -181,6 +184,13 @@ jobs:
           cmake --build deps/vtk-build --parallel 3
           cmake --install deps/vtk-build
 
+      - name: Cache installed VTK
+        if: steps.vtk.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: deps/vtk
+          key: ${{ steps.vtk.outputs.cache-primary-key }}
+
       - name: Check out GoogleTest
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -191,11 +201,12 @@ jobs:
 
       - name: Build AeroLab and tests
         run: |
+          mkdir -p build
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_OSX_ARCHITECTURES=arm64 -DBUILD_GUI=ON -DBUILD_TESTING=ON \
             -DGTEST_SOURCE_DIR="$PWD/deps/googletest" \
-            -DCMAKE_PREFIX_PATH="$QT_ROOT_DIR;$PWD/deps/vtk"
-          cmake --build build --parallel 3
+            -DCMAKE_PREFIX_PATH="$QT_ROOT_DIR;$PWD/deps/vtk" 2>&1 | tee build/macos-build.log
+          cmake --build build --parallel 3 2>&1 | tee -a build/macos-build.log
 
       - name: Test the solver and geometry
         run: ctest --test-dir build -LE gui --no-tests=error --output-on-failure --timeout 600
@@ -207,7 +218,18 @@ jobs:
           ctest --test-dir build -L gui --no-tests=error --output-on-failure
 
       - name: Package and test the macOS app
-        run: bash .github/ci/package-macos.sh
+        run: bash .github/ci/package-macos.sh 2>&1 | tee build/macos-package.log
+
+      - name: Report macOS diagnostics
+        if: failure()
+        run: |
+          for log in build/macos-build.log build/Testing/Temporary/LastTest.log \
+            build/macos-package.log build/macos-launch.log; do
+            if [[ -s "$log" ]]; then
+              message="$(tail -70 "$log" | sed 's/%/%25/g' | awk '{ printf "%s%%0A", $0 }')"
+              printf '::error title=%s::%s\n' "$log" "$message"
+            fi
+          done
 
       - name: Upload diagnostics on failure
         if: failure()
@@ -217,7 +239,7 @@ jobs:
           path: |
             build/Testing/Temporary/*.log
             build/screenshots/*.png
-            build/macos-launch.log
+            build/macos-*.log
           if-no-files-found: ignore
           retention-days: 7
 
