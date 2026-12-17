@@ -64,6 +64,10 @@
         <translation>Объект не попал в сетку. Увеличьте разрешение или толщину.</translation>
     </message>
     <message>
+        <source>The grid misses an entire STL surface. Increase the resolution, enable local refinement or check the wall thickness and gaps.</source>
+        <translation>Целая поверхность STL не попала в расчётную сетку. Увеличьте разрешение, включите локальное сгущение или проверьте толщину стенок и ширину зазоров.</translation>
+    </message>
+    <message>
         <source>Set the speed to zero or between 0.1 and 70 m/s.</source>
         <translation>Допустима скорость 0 или от 0,1 до 70 м/с.</translation>
     </message>
@@ -277,6 +281,10 @@
     <message>
         <source>%1 m/s    ·    %2° azimuth    ·    %3° elevation</source>
         <translation>%1 м/с    ·    %2° азимут    ·    %3° подъём</translation>
+    </message>
+    <message>
+        <source>The grid may miss thin features or channels. Try a finer grid or local refinement.</source>
+        <translation>Сетка может пропускать тонкие детали или каналы. Увеличьте разрешение или включите локальное сгущение.</translation>
     </message>
     <message>
         <source>Static pressure  p − p∞   %1 Pa</source>

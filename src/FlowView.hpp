@@ -13,6 +13,7 @@ class FlowView : public QQuickVTKItem
     Q_PROPERTY(bool running READ running NOTIFY statusChanged)
     Q_PROPERTY(int progress READ progress NOTIFY statusChanged)
     Q_PROPERTY(QString error READ error NOTIFY statusChanged)
+    Q_PROPERTY(bool stlResolutionWarning READ stlResolutionWarning NOTIFY statusChanged)
     Q_PROPERTY(QVariantMap result READ result NOTIFY statusChanged)
     Q_PROPERTY(bool hasLines READ hasLines NOTIFY statusChanged)
 
@@ -32,6 +33,7 @@ class FlowView : public QQuickVTKItem
     bool running() const { return running_; }
     int progress() const { return progress_; }
     QString error() const { return error_; }
+    bool stlResolutionWarning() const { return stlResolutionWarning_; }
     QVariantMap result() const { return result_; }
     bool hasLines() const { return snapshot_.hasLines(); }
 
@@ -62,6 +64,7 @@ class FlowView : public QQuickVTKItem
     double flowPhase_ = 0;
     double playbackRate_ = 0;
     bool running_ = false;
+    bool stlResolutionWarning_ = false;
     int progress_ = 0;
     int cameraView_ = 0;
     QString error_;

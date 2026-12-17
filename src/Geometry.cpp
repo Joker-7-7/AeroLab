@@ -4,6 +4,7 @@
 #include <vtkAlgorithm.h>
 #include <vtkBoundingBox.h>
 #include <vtkCellArray.h>
+#include <vtkCellData.h>
 #include <vtkCleanPolyData.h>
 #include <vtkCubeSource.h>
 #include <vtkDataArray.h>
@@ -15,6 +16,7 @@
 #include <vtkNew.h>
 #include <vtkPointData.h>
 #include <vtkPolyData.h>
+#include <vtkPolyDataEdgeConnectivityFilter.h>
 #include <vtkPolyDataNormals.h>
 #include <vtkPolyDataToImageStencil.h>
 #include <vtkSTLReader.h>
@@ -115,7 +117,15 @@ vtkSmartPointer<vtkPolyData> readStl(const std::string& path)
     {
         throw std::runtime_error("StlNotWatertight");
     }
-    return mesh;
+
+    // Label closed shells before splitting vertices for rendering. Touching at a single
+    // vertex does not make two shells a single part.
+    vtkNew<vtkPolyDataEdgeConnectivityFilter> shells;
+    shells->SetInputData(mesh);
+    shells->SetExtractionModeToAllRegions();
+    shells->ColorRegionsOn();
+    shells->Update();
+    return shells->GetOutput();
 }
 
 vtkSmartPointer<vtkPolyData> makeMesh(const Settings& s)
@@ -313,19 +323,29 @@ void prepareBox(Grid& d, const Frame& frame, Vec3 halfSize, bool resolveWalls)
     });
 }
 
-bool onSurface(vtkStaticCellLocator* locator, Vec3 p, vtkGenericCell* cell)
+vtkIdType surfaceCell(vtkStaticCellLocator* locator, Vec3 p, vtkGenericCell* cell,
+                      double radius = stlTolerance)
 {
     double x[] = {p.x, p.y, p.z}, closest[3], dist2;
     vtkIdType id;
     int subId;
-    return locator->FindClosestPointWithinRadius(x, stlTolerance, closest, cell, id, subId, dist2) != 0;
+    return locator->FindClosestPointWithinRadius(x, radius, closest, cell, id, subId, dist2) ? id : -1;
 }
 
-void findWallCuts(Grid& d, vtkStaticCellLocator* locator)
+// Return the bounds of the solid nodes contributing to each shell's wall links.
+std::vector<vtkBoundingBox> findWallCuts(Grid& d, vtkStaticCellLocator* locator)
 {
     const auto position = latticePositions(d);
     const double h = 1.0 / d.resolution;
     auto* mesh = locator->GetDataSet();
+    auto* regions = mesh->GetCellData()->GetArray("RegionId");
+    if (!regions || regions->GetNumberOfTuples() != mesh->GetNumberOfCells())
+    {
+        throw std::runtime_error("StlSurfaceUnreadable");
+    }
+    // Region ids are contiguous from zero. Only the first contact actually used by the
+    // solver counts, even when the link crosses several shells.
+    std::vector<vtkBoundingBox> support(static_cast<size_t>(regions->GetRange()[1]) + 1);
     vtkNew<vtkGenericCell> cell;
     vtkNew<vtkIdList> candidates;
     lattice::forEachWallLink(d, [&](int wall, int fluid, int q) {
@@ -341,6 +361,7 @@ void findWallCuts(Grid& d, vtkStaticCellLocator* locator)
         box.GetBounds(bounds);
         locator->FindCellsWithinBounds(bounds, candidates);
         double first = std::numeric_limits<double>::infinity();
+        vtkIdType firstCell = -1;
         for (vtkIdType i = 0; i < candidates->GetNumberOfIds(); ++i)
         {
             // The locator returns entire bins. Skip triangles outside this link's bounds.
@@ -358,19 +379,71 @@ void findWallCuts(Grid& d, vtkStaticCellLocator* locator)
                 t < first)
             {
                 first = t;
+                firstCell = id;
             }
         }
         if (first > 1)
         {
             // A rounded endpoint may fall just short of the triangle. Never invent a halfway hit.
-            if (!onSurface(locator, b, cell))
+            firstCell = surfaceCell(locator, b, cell);
+            if (firstCell < 0)
             {
                 throw std::runtime_error("UnresolvedShape");
             }
             first = 1;
         }
+        const auto shell = static_cast<size_t>(regions->GetTuple1(firstCell));
+        support[shell].AddPoint(b.x, b.y, b.z);
         d.wallCuts.push_back({wall, q, first});
     });
+    if (std::ranges::any_of(support, [](const auto& box) { return !box.IsValid(); }))
+    {
+        throw std::runtime_error("UnresolvedStlComponent");
+    }
+    return support;
+}
+
+bool hasUnresolvedStlDetail(const Grid& d, vtkStaticCellLocator* locator)
+{
+    // A connected shell can still lose a fin or a narrow channel. Look for an STL surface
+    // within half a voxel diagonal of a node surrounded by two layers of the same material.
+    // The extra layer avoids flagging ordinary corners. This is a warning, not a proof of loss.
+    const double h = 1.0 / d.resolution;
+    const double radius = std::sqrt(3.0) * h / 2 + stlTolerance;
+    vtkBoundingBox bounds(locator->GetDataSet()->GetBounds());
+    bounds.Inflate(radius);
+    vtkNew<vtkGenericCell> cell;
+    const auto uniform = [&](int center) {
+        for (int z = -2; z <= 2; ++z)
+        {
+            for (int y = -2; y <= 2; ++y)
+            {
+                const auto row = d.solid.begin() + center + d.index(-2, y, z);
+                if (!std::all_of(row, row + 5, [&](auto value) { return value == d.solid[center]; }))
+                {
+                    return false;
+                }
+            }
+        }
+        return true;
+    };
+    const auto origin = latticePositions(d)(0);
+    for (int z = 2; z < d.nz - 2; ++z)
+    {
+        for (int y = 2; y < d.ny - 2; ++y)
+        {
+            for (int x = 2; x < d.nx - 2; ++x)
+            {
+                const auto p = (origin + Vec3{double(x), double(y), double(z)}) * h;
+                if (bounds.ContainsPoint(p.x, p.y, p.z) && uniform(d.index(x, y, z)) &&
+                    surfaceCell(locator, p, cell, radius) >= 0)
+                {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
 }
 
 void voxelize(Grid& d, vtkPolyData* mesh, vtkStaticCellLocator* locator)
@@ -408,7 +481,7 @@ void voxelize(Grid& d, vtkPolyData* mesh, vtkStaticCellLocator* locator)
     for (int i = 0; i < static_cast<int>(d.solid.size()); ++i)
     {
         const auto p = position(i) * h;
-        if (!d.solid[i] && bounds.ContainsPoint(p.x, p.y, p.z) && onSurface(locator, p, cell))
+        if (!d.solid[i] && bounds.ContainsPoint(p.x, p.y, p.z) && surfaceCell(locator, p, cell) >= 0)
         {
             d.solid[i] = 1;
         }
@@ -595,7 +668,12 @@ Domain prepare(const Settings& s)
     d.validate();
     if (s.shape == Shape::Stl)
     {
-        findWallCuts(walls, locator);
+        const auto support = findWallCuts(walls, locator);
+        const auto singleLayer = [](const vtkBoundingBox& box) {
+            return box.GetLength(0) == 0 || box.GetLength(1) == 0 || box.GetLength(2) == 0;
+        };
+        d.stlResolutionWarning =
+            std::ranges::any_of(support, singleLayer) || hasUnresolvedStlDetail(walls, locator);
     }
     return d;
 }

@@ -21,6 +21,7 @@ Label {
         case "InvalidSettings": return qsTr("Check the dimensions, angles and grid resolution.")
         case "ZeroVolume": return qsTr("The model must have a nonzero volume.")
         case "UnresolvedShape": return qsTr("The grid does not resolve the object. Increase the grid resolution or the thickness of the object.")
+        case "UnresolvedStlComponent": return qsTr("The grid misses an entire STL surface. Increase the resolution, enable local refinement or check the wall thickness and gaps.")
         case "SpeedOutOfRange": return qsTr("Set the speed to zero or between 0.1 and 70 m/s.")
         case "UnstableFlow": return qsTr("The simulation became unstable. Change the grid resolution or speed.")
         case "FieldSizeMismatch": return qsTr("The flow field size does not match the grid.")

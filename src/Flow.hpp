@@ -98,6 +98,7 @@ struct Domain : Grid
     double area = 0;   // projected area normal to the flow in m^2
     std::shared_ptr<const Surface> surface;
     std::optional<RefinedGrid> fine;
+    bool stlResolutionWarning = false; // single-layer shell or surface patch without a nearby wall
 
     std::size_t nodeCount() const { return solid.size() + (fine ? fine->solid.size() : 0); }
     void validate() const;

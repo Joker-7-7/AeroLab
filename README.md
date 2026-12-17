@@ -22,6 +22,12 @@ Use **Русский** or **English** in the top bar to switch the interface lan
 10. Under **Grid resolution**, enable **Local refinement ×2** to halve the cell size around the model, inside channels and in the near wake. Fast, Medium and Fine then resolve 20, 28 and 40 cells per model length near the body. The option is off by default. It takes more time and memory than the same preset with a uniform grid.
 11. After a run, click **Force history · CSV** to save the time series before starting another simulation. AeroLab keeps the current run in memory. Starting a new run or cancelling clears the history. At zero speed the solver takes no steps and the button stays disabled.
 
+### STL resolution checks
+
+AeroLab checks the grid used for wall forces, including the fine grid when local refinement is enabled. Each closed shell consists of triangles connected by shared edges. A shell must supply the first surface contact on at least one fluid-to-solid link. If a shell, including an inner cavity, has no such contact, the simulation stops before reporting forces or coefficients.
+
+An amber warning allows the simulation to continue when a shell's wall nodes occupy a single layer along any grid axis or when a local surface patch has no nearby grid boundary. The latter check looks for a surface within half a voxel diagonal of a node whose two surrounding layers are all fluid or all solid. These checks can miss smaller details. Compare results on finer grids and check wall thicknesses and gaps against the grid spacing. For example, a 1 m model on Fine with local refinement has 25 mm spacing near the body.
+
 ### Force history
 
 The solver records all wall steps, including the initial ramp, in `flow::Result::forceHistory`. A uniform grid records one sample per displayed step. Local refinement records two consecutive fine samples per base step. The CSV uses commas between fields and a decimal point in either interface language.

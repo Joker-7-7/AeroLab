@@ -1,4 +1,5 @@
 #include "FlowView.hpp"
+#include "StlFixture.hpp"
 
 #include <gtest/gtest.h>
 #include <QFile>
@@ -258,6 +259,29 @@ TEST(Viewer, Language)
         EXPECT_EQ(input->property("text").toString(), "12,5");
         click(window, english);
         EXPECT_EQ(failure->property("text").toString(), "Select an STL file.");
+
+        const fixtures::StlFile file;
+        const auto url = QUrl::fromLocalFile(QFileInfo(QString::fromStdString(file.path)).absoluteFilePath());
+        auto* warning = findItem(window->contentItem(), "stlResolutionWarning");
+        ASSERT_NE(warning, nullptr);
+        fixtures::writeWedge(file);
+        view->simulate(3, url, 1000, 0, 0, 0, 0, 0, 10);
+        ASSERT_TRUE(QTest::qWaitFor([&] { return !view->running(); }, 5000));
+        EXPECT_EQ(view->progress(), 100);
+        EXPECT_TRUE(warning->isVisible());
+        EXPECT_TRUE(warning->property("text").toString().startsWith("The grid may miss"));
+        click(window, russian);
+        EXPECT_TRUE(warning->property("text").toString().startsWith("Сетка может пропускать"));
+
+        fixtures::writeAssembly(file, 0);
+        view->simulate(3, url, 1000, 0, 0, 12, 0, 0, 10);
+        ASSERT_TRUE(QTest::qWaitFor([&] { return !view->running(); }, 5000));
+        EXPECT_EQ(view->error(), "UnresolvedStlComponent");
+        EXPECT_TRUE(view->result().isEmpty());
+        EXPECT_FALSE(warning->isVisible());
+        EXPECT_TRUE(failure->property("text").toString().startsWith("Целая поверхность STL"));
+        click(window, english);
+        EXPECT_TRUE(failure->property("text").toString().startsWith("The grid misses"));
 
         auto* about = findItem(window->contentItem(), "aboutButton");
         ASSERT_NE(about, nullptr);

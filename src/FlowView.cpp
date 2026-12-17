@@ -94,6 +94,7 @@ void FlowView::cancel()
     result_.clear();
     forceHistory_.clear();
     error_.clear();
+    stlResolutionWarning_ = false;
     present({snapshot_.surface, {}, false});
     emit statusChanged();
 }
@@ -144,6 +145,7 @@ void FlowView::simulate(int shape, const QUrl& file, double xMm, double yMm, dou
     result_.clear();
     forceHistory_.clear();
     error_.clear();
+    stlResolutionWarning_ = false;
     present({});
     emit statusChanged();
     pool_.start([this, settings, stop = cancellation_.get_token()] { calculate(settings, stop); });
@@ -176,7 +178,10 @@ void FlowView::calculate(const flow::Settings& settings, std::stop_token stop)
         {
             return;
         }
-        post([this, surface = d.surface, speed = settings.speed] { present({surface, {}, speed > 0}); });
+        post([this, surface = d.surface, speed = settings.speed, warning = d.stlResolutionWarning] {
+            stlResolutionWarning_ = warning;
+            present({surface, {}, speed > 0});
+        });
         auto makeLines = [&](const std::vector<flow::Vec3>& field, const std::vector<double>& pressure = {}) {
             return std::make_shared<const flow::Lines>(flow::trace(d, field, settings.speed, pressure));
         };
@@ -265,6 +270,7 @@ void FlowView::calculate(const flow::Settings& settings, std::stop_token stop)
         post([this, message = QString::fromUtf8(e.what())] {
             present({});
             error_ = message;
+            stlResolutionWarning_ = false;
             running_ = false;
             progress_ = 0;
         });

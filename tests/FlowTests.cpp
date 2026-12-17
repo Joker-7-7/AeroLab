@@ -1,13 +1,12 @@
 #include "Flow.hpp"
 #include "Lattice.hpp"
 #include "Refinement.hpp"
+#include "StlFixture.hpp"
 
 #include <gtest/gtest.h>
 
 #include <algorithm>
-#include <chrono>
 #include <cmath>
-#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <limits>
@@ -19,36 +18,8 @@ using namespace flow;
 
 namespace
 {
-struct StlFile
-{
-    const std::string path =
-        "aerolab-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".stl";
-
-    ~StlFile()
-    {
-        std::error_code ec;
-        std::filesystem::remove(path, ec);
-    }
-};
-
-void writeBlock(std::ostream& out, Vec3 lo, Vec3 hi)
-{
-    const int faces[][4] = {{0, 2, 3, 1}, {4, 5, 7, 6}, {0, 1, 5, 4},
-                            {2, 6, 7, 3}, {0, 4, 6, 2}, {1, 3, 7, 5}};
-    for (const auto& face : faces)
-    {
-        for (int i : {1, 2})
-        {
-            out << "facet normal 0 0 0\nouter loop\n";
-            for (int id : {face[0], face[i], face[i + 1]})
-            {
-                out << "vertex " << (id & 1 ? hi.x : lo.x) << ' ' << (id & 2 ? hi.y : lo.y) << ' '
-                    << (id & 4 ? hi.z : lo.z) << '\n';
-            }
-            out << "endloop\nendfacet\n";
-        }
-    }
-}
+using fixtures::StlFile;
+using fixtures::writeBlock;
 
 void checkSameWalls(const Grid& actual, const Grid& expected, double tolerance)
 {
@@ -269,6 +240,7 @@ TEST(Geometry, StlMatchesAnalyticBoxOnBothGrids)
         s.shape = Shape::Stl;
         s.stlPath = file.path;
         const auto mesh = prepare(s);
+        EXPECT_FALSE(mesh.stlResolutionWarning);
         const double tolerance = scale == 1000 ? 1e-12 : std::numeric_limits<float>::epsilon() * resolution;
         checkSameWalls(mesh, box, tolerance);
         if (refine)
@@ -340,6 +312,92 @@ TEST(Geometry, StlUsesFirstHitEvenWhenLinkEndsOnAnotherSurface)
     EXPECT_NEAR(hit->fraction, 0.5, 1e-12);
 }
 
+TEST(Geometry, StlRejectsMissingShellsOnTheWallGrid)
+{
+    const StlFile file;
+    Settings s;
+    s.shape = Shape::Stl;
+    s.stlPath = file.path;
+    s.size.x = 1;
+    const auto expectMissing = [&] {
+        try
+        {
+            prepare(s);
+            FAIL() << "The block alone must not validate the whole assembly";
+        }
+        catch (const std::runtime_error& error)
+        {
+            EXPECT_STREQ(error.what(), "UnresolvedStlComponent");
+        }
+    };
+
+    // Both 10 mm plates lie between nodes on every preset, even at 40 cells per length.
+    fixtures::writeAssembly(file, 0);
+    for (int n : {10, 14, 20})
+    {
+        for (bool refine : {false, true})
+        {
+            SCOPED_TRACE(::testing::Message() << "N=" << n << " refine=" << refine);
+            s.resolution = n;
+            s.refine = refine;
+            expectMissing();
+        }
+    }
+
+    s.resolution = 10;
+    s.refine = false;
+    fixtures::writeAssembly(file, 44);
+    expectMissing();
+    // At 45 mm a face touches the coarse nodes at x=50 mm. The fine grid misses it.
+    fixtures::writeAssembly(file, 45);
+    EXPECT_TRUE(prepare(s).stlResolutionWarning);
+    s.refine = true;
+    expectMissing();
+
+    // Conversely only the fine grid has nodes at x=25 mm.
+    fixtures::writeAssembly(file, 25);
+    EXPECT_TRUE(prepare(s).stlResolutionWarning);
+    s.refine = false;
+    expectMissing();
+}
+
+TEST(Geometry, StlChecksInnerShellEvenIfOuterBlockCoversIt)
+{
+    const StlFile file;
+    {
+        std::ofstream out(file.path);
+        out << "solid cavity\n";
+        fixtures::writeBlock(out, {-500, -500, -500}, {500, 500, 500});
+        fixtures::writeBlock(out, {40, 40, 40}, {-40, -40, -40});
+        out << "endsolid cavity\n";
+    }
+    Settings s;
+    s.shape = Shape::Stl;
+    s.stlPath = file.path;
+    s.resolution = 10;
+    EXPECT_THROW(prepare(s), std::runtime_error);
+    s.refine = true;
+    EXPECT_FALSE(prepare(s).stlResolutionWarning);
+}
+
+TEST(Geometry, StlWarnsWhenOnlyTheThinEndOfOneShellDisappears)
+{
+    const StlFile file;
+    fixtures::writeWedge(file);
+    Settings s;
+    s.shape = Shape::Stl;
+    s.stlPath = file.path;
+    s.resolution = 10;
+    for (double angle : {0.0, 90.0})
+    {
+        s.azimuth = angle;
+        s.refine = false;
+        EXPECT_TRUE(prepare(s).stlResolutionWarning);
+        s.refine = true;
+        EXPECT_FALSE(prepare(s).stlResolutionWarning);
+    }
+}
+
 TEST(Solver, ZeroAndInvalidSpeed)
 {
     const auto d = prepare({});
@@ -371,6 +429,7 @@ TEST(Geometry, BinaryNozzleRetainsOpenChannel)
     s.size.x = 1;
     const auto d = prepare(s);
     EXPECT_EQ(d.surface->triangles.size(), 960);
+    EXPECT_FALSE(d.stlResolutionWarning);
     EXPECT_GT(d.area, 0.60);
     EXPECT_LT(d.area, 0.76);
     for (int x = 0; x < d.nx; ++x)

@@ -673,6 +673,15 @@ ApplicationWindow {
                             font.pixelSize: 13
                         }
                         Label {
+                            objectName: "stlResolutionWarning"
+                            visible: view.stlResolutionWarning
+                            width: Math.min(390, view.width - forceLegend.width - 86)
+                            wrapMode: Text.Wrap
+                            text: qsTr("The grid may miss thin features or channels. Try a finer grid or local refinement.")
+                            color: "#fac674"
+                            font.pixelSize: 13
+                        }
+                        Label {
                             objectName: "pressureRange"
                             visible: root.ready
                             text: qsTr("Static pressure  p − p∞   %1 Pa")
