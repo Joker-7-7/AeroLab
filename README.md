@@ -6,6 +6,18 @@ AeroLab is an interactive wind tunnel built with C++20, Qt Quick, and VTK. It co
 
 *Airflow through and around the [Nozzle model](examples/Nozzle.stl) at 12 m/s. Moving highlights show the direction of flow. Streamline colors indicate vorticity.*
 
+## Example calculations
+
+Both examples use the **Fast** grid (80 × 40 × 40) at 12 m/s with local refinement off.
+
+![Streamlines show higher pressure in front of the sphere and lower pressure in its wake](examples/SpherePressure.png)
+
+*For a 500 mm diameter sphere, static pressure ranges from −81.48 to +103.50 Pa relative to the inlet. The red arrow shows the mean drag of 11.51 N (Cᴅ = 0.665).*
+
+![Drag, lift and side force over time for a rectangular box, with the averaging window shaded](examples/BoxForceHistory.png)
+
+*For a 500 × 300 × 200 mm box at 25° azimuth and 15° elevation, the [force history](#force-history) shows an early peak in drag. Over the shaded final third of the run, mean drag is 11.03 N, lift is 2.56 N and side force is 1.97 N.*
+
 ## Running a simulation
 
 Use **Русский** or **English** in the top bar to switch the interface language and number format. AeroLab remembers your choice between sessions. Switching languages leaves the simulation running.
