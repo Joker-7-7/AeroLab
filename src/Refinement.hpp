@@ -22,9 +22,10 @@ class Coupling
 
   public:
     Coupling(const Grid& base, const RefinedGrid& fine, float coarseTau, float fineTau);
-    // At a half step, interpolate in time against the previous synchronized fine boundary.
-    void fillGhosts(std::span<const Populations> coarse, std::span<Populations> fine,
-                    std::span<const Populations> previous = {}) const;
+    // Replace the boundary at t in fullStep with the prediction at t + dt and
+    // interpolate the boundary at t + dt/2 into the other fine buffer.
+    void advanceGhosts(std::span<const Populations> coarse, std::span<Populations> halfStep,
+                       std::span<Populations> fullStep) const;
     void restrictToCoarse(std::span<const Populations> fine, std::span<Populations> coarse) const;
 };
 

@@ -287,6 +287,10 @@
         <translation>Сетка может пропускать тонкие детали или каналы. Увеличьте разрешение или включите локальное сгущение.</translation>
     </message>
     <message>
+        <source>Drag changes sharply between steps. Numerical oscillations may inflate σ. Compare grid resolutions.</source>
+        <translation>Сопротивление резко меняется от шага к шагу. Численные колебания могут завышать σ. Сравните результаты на разных сетках.</translation>
+    </message>
+    <message>
         <source>Static pressure  p − p∞   %1 Pa</source>
         <translation>Статическое давление  p − p∞   %1 Па</translation>
     </message>

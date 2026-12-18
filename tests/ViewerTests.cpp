@@ -210,6 +210,12 @@ TEST(Viewer, Language)
         const auto result = view->result();
         auto* range = findItem(window->contentItem(), "pressureRange");
         auto* cpRange = findItem(window->contentItem(), "cpRange");
+        auto* oscillations = findItem(window->contentItem(), "dragOscillationWarning");
+        ASSERT_NE(oscillations, nullptr);
+        ASSERT_TRUE(result.contains("dragOscillationWarning"));
+        EXPECT_FALSE(result.value("dragOscillationWarning").toBool());
+        EXPECT_FALSE(oscillations->isVisible());
+        EXPECT_TRUE(oscillations->property("text").toString().startsWith("Drag changes sharply"));
         auto* area = findItem(window->contentItem(), "referenceArea");
         auto* lift = findItem(window->contentItem(), "liftMetric");
         auto* vectors = findItem(window->contentItem(), "forcesToggle");
@@ -235,6 +241,7 @@ TEST(Viewer, Language)
         EXPECT_DOUBLE_EQ(area->property("value").toDouble(), 0.25);
         EXPECT_TRUE(range->property("text").toString().startsWith("Статическое давление"));
         EXPECT_TRUE(cpRange->property("text").toString().startsWith("Коэффициент давления"));
+        EXPECT_TRUE(oscillations->property("text").toString().startsWith("Сопротивление резко"));
         EXPECT_EQ(input->property("text").toString(), "12,5");
         EXPECT_EQ(view->result(), result);
         click(window, english);

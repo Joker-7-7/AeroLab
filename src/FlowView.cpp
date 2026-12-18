@@ -238,6 +238,7 @@ void FlowView::calculate(const flow::Settings& settings, std::stop_token stop)
                            {"area", d.area},
                            {"re", r.reynolds},
                            {"rms", r.fluctuation},
+                           {"dragOscillationWarning", r.dragOscillationWarning()},
                            {"steps", r.steps},
                            {"forceSamples", static_cast<int>(r.forceHistory.size())},
                            {"cells", static_cast<int>(d.nodeCount())}};

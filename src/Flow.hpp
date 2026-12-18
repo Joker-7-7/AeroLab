@@ -144,6 +144,9 @@ struct Result
     // One sample per wall step, including both substeps when the grid is refined.
     std::vector<ForceSample> forceHistory;
 
+    // Check for large step-to-step oscillations using only the averaging window.
+    bool dragOscillationWarning() const;
+
     // Applies to both grid nodes and interpolated gauge pressures on streamlines.
     std::optional<double> pressureCoefficient(double gaugePressure) const
     {

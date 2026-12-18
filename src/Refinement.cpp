@@ -48,8 +48,8 @@ Coupling::Coupling(const Grid& d, const RefinedGrid& f, float coarseTau, float f
     }
 }
 
-void Coupling::fillGhosts(std::span<const Populations> coarse, std::span<Populations> fine,
-                          std::span<const Populations> previous) const
+void Coupling::advanceGhosts(std::span<const Populations> coarse, std::span<Populations> halfStep,
+                             std::span<Populations> fullStep) const
 {
 #ifdef _OPENMP
     const int threads = std::min(8, omp_get_max_threads());
@@ -67,15 +67,12 @@ void Coupling::fillGhosts(std::span<const Populations> coarse, std::span<Populat
             const float top = blend(row(p + dz), row(p + dz + dy));
             interpolated[q] = blend(bottom, top);
         }
-        auto value = rescale(interpolated, scale_);
-        if (!previous.empty())
+        const auto predicted = rescale(interpolated, scale_);
+        for (int q = 0; q < 19; ++q)
         {
-            for (int q = 0; q < 19; ++q)
-            {
-                value[q] = 0.5f * (value[q] + previous[child][q]);
-            }
+            halfStep[child][q] = 0.5f * (predicted[q] + fullStep[child][q]);
         }
-        fine[child] = value;
+        fullStep[child] = predicted;
     }
 }
 

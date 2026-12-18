@@ -32,6 +32,8 @@ An amber warning allows the simulation to continue when a shell's wall nodes occ
 
 The solver records all wall steps, including the initial ramp, in `flow::Result::forceHistory`. A uniform grid records one sample per displayed step. Local refinement records two consecutive fine samples per base step. The CSV uses commas between fields and a decimal point in either interface language.
 
+An amber warning indicates that step-to-step changes may inflate the drag standard deviation σ. For each three consecutive drag samples (a, b, c) in the averaging window, AeroLab calculates (2b − a − c) / 4. This cancels a linear trend and recovers the signed amplitude of a period-two oscillation. The warning appears when the root mean square of these values exceeds both half of σ and 5% of the absolute mean drag. These thresholds are diagnostic heuristics. The original samples, means and σ remain intact. Compare multiple resolutions before interpreting σ as a physical fluctuation.
+
 | Column | Meaning |
 |---|---|
 | `sample` | Sequential sample number, starting at 1 |
@@ -80,9 +82,10 @@ The solver uses a kinetic equation with a relaxation term.
 ```
 
 - **Lattice and fluid properties.** The D3Q19 scheme reconstructs distribution functions from moments up to second order on a cubic lattice. It uses [Latt and Chopard’s regularization](https://arxiv.org/abs/physics/0506157) and a [local Smagorinsky model](https://www.openlb.net/DoxyGen/html/d7/dcf/collisionLES_8h_source.html) with a constant of 0.16. Air density is 1.225 kg/m³ and kinematic viscosity is 1.5 × 10⁻⁵ m²/s.
+- **Wall stabilization.** When the effective relaxation time τₑ is close to 0.5, the collision factor 1 − 1/τₑ is close to −1. A non-equilibrium stress can then alternate in sign with little decay. At each fluid node touching a wall, the solver averages the newly relaxed non-equilibrium stress tensor with that node's previous stored tensor, starting from zero. The solver applies this update once per wall step on both uniform and refined grids. Density, momentum, acceleration and wall impulses retain their own time steps. This stabilization preserves a constant stress in steady state but can attenuate real rapid transients and change mean loads.
 - **Domain and boundary conditions.** The grid aligns with the flow. The domain measures 8L × 4L × 4L, where L is the largest dimension of the body. The center of the body lies 3L downstream of the inlet. The solver imposes equilibrium distributions at the inlet and lateral boundaries and copies the adjacent layer at the outlet. The inlet speed ramps up smoothly over the first sixth of the time steps.
-- **Local refinement.** A fixed rectangular block extends at least 1L upstream, 1.5L downstream and 0.5L to each side of the model in the flow frame. The solver rebuilds the block when the geometry, angle or preset changes. Its position and size stay fixed throughout a run. The fine grid resolves all wall intersections and contributes both force samples for each base step.
-- **Grid coupling.** Each base step covers two fine steps. Both levels use the same velocity scale and the fine lattice viscosity is twice the base value. The solver interpolates post-collision populations in space and time into a single layer of fine ghost nodes. At synchronization it averages eight children per parent in two overlapping layers and rescales the non-equilibrium component in each transfer. Streamlines use the finest available interpolation stencil. Covered parent nodes and ghost nodes are excluded from pressure extrema. Interpolation does not enforce exact flux balance across the interface. [Grid interfaces can introduce numerical disturbances](https://arxiv.org/abs/2004.11863), especially when vortices leave the block.
+- **Local refinement.** A fixed rectangular block extends at least 1L upstream, 1.5L downstream and 0.5L to each side of the model in the flow frame. The solver rebuilds the block when the geometry, angle or preset changes. Its position and size stay fixed throughout a run. The fine grid resolves all wall intersections and contributes both force samples for each base step. Each substep uses the change in inlet velocity over its own interval on the same cubic ramp as a uniform grid at the wall resolution.
+- **Grid coupling.** Each base step covers two fine steps. Both levels use the same velocity scale and the fine lattice shear viscosity is twice the base value. The solver interpolates the coarse prediction onto the fine ghost layer once. That prediction supplies the end of the step and, averaged with the previous boundary, the midpoint. At synchronization the solver averages eight children per parent in two overlapping layers and rescales the non-equilibrium component in each transfer. Streamlines use the finest available interpolation stencil. Covered parent nodes and ghost nodes are excluded from pressure extrema. Interpolation does not enforce exact flux balance across the interface. [Grid interfaces can introduce numerical disturbances](https://arxiv.org/abs/2004.11863), especially when vortices leave the block.
 - **Wall location.** Nodes on the surface, including edges and vertices, belong to the solid on both grid levels. The solver uses analytic geometry for spheres, cubes and boxes. For STL models, `vtkPolyDataToImageStencil` fills the interior and `vtkStaticCellLocator` finds nodes on the triangles. The surface tolerance is about 1.2 × 10⁻⁷ L on all axes to account for single-precision input vertices. On the finest grid each fluid-to-solid link records its first contact with the surface, measured from the fluid node. Preparation fails if an STL wall link cannot be resolved.
 - **Wall reflection.** The solver uses [quadratic Bouzidi bounce-back](https://doi.org/10.1063/1.1399290). In narrow gaps it uses linear interpolation when possible and halfway reflection otherwise. A [local mass correction](https://doi.org/10.1103/PhysRevE.97.043305) adds the difference between incident and reflected populations to the rest population, which carries zero momentum.
 - **Forces.** The [momentum exchange](https://cui.unige.ch/~chopard/CA/aDupuisPhD.pdf#page=95) on a stationary wall link is the sum of the incident and reflected populations times the incident lattice velocity. The solver converts the axial (D), lateral (Y) and up (L) components to newtons using ρ·Δx²·(U/uₗ)², where uₗ is the inlet speed in lattice units. The lateral axis follows increasing azimuth and the up axis follows increasing elevation. At vertical incidence the selected azimuth still sets the lateral axis.
@@ -95,30 +98,38 @@ The solver uses a kinetic equation with a relaxation term.
 
 ## Grid sensitivity
 
-The reference case uses a 0.5 m diameter sphere at 12 m/s with zero azimuth and elevation, giving Re = 400,000. The Release results below compare the previous halfway reflection and voxel area with interpolated reflection and the analytic projected area (0.19635 m²). The drag forces show the effect of the boundary treatment independently of the area used for Cᴅ.
+The reference case uses a 0.5 m diameter sphere at 12 m/s with zero azimuth and elevation, giving Re = 400,000. The historical baseline used halfway reflection and voxel area. The current Release results use interpolated reflection, wall stabilization and the analytic projected area (0.19635 m²). The comparison includes all these changes.
 
 | Preset | Grid | Previous drag | Current drag | Previous Cᴅ | Current Cᴅ |
 |---|---|---:|---:|---:|---:|
-| Fast | 80 × 40 × 40 | 16.93 N | 11.53 N | 0.960 | 0.666 |
-| Medium | 112 × 56 × 56 | 14.48 N | 10.13 N | 0.825 | 0.585 |
-| Fine | 160 × 80 × 80 | 12.23 N | 9.35 N | 0.702 | 0.540 |
+| Fast | 80 × 40 × 40 | 16.93 N | 11.51 N | 0.960 | 0.665 |
+| Medium | 112 × 56 × 56 | 14.48 N | 10.10 N | 0.825 | 0.583 |
+| Fine | 160 × 80 × 80 | 12.23 N | 9.32 N | 0.702 | 0.538 |
 
-The change in drag from Fast to Fine fell from 27.8% to 18.9% relative to Fast. The remaining change from Medium to Fine is 7.7% relative to Medium. These differences measure sensitivity to resolution. They do not establish convergence or quantify error against experiment.
+The change in drag from Fast to Fine fell from 27.8% to 19.1% relative to Fast. The remaining change from Medium to Fine is 7.8% relative to Medium. These differences measure sensitivity to resolution. They do not establish convergence or quantify error against experiment.
 
 For a separate low-speed check, `Solver.LaminarSphereDragImprovesOverHalfwayReflection` uses a 15 mm sphere at 0.1 m/s (Re = 100). With the same Fast grid and analytic area, Cᴅ decreases from 1.533 with halfway reflection to 1.310 with interpolation. The [Schiller–Naumann correlation for an isolated sphere](https://mfix.netl.doe.gov/doc/mfix-exa/guide/latest/tutorials/fluid/steady-flow-around-sphere.html) gives 1.092. The finite domain, boundary conditions and short averaging interval still affect the results.
 
-For `Nozzle.stl` scaled to 1 m at 12 m/s and zero angles, drag is 66.93, 62.23 and 59.19 N on Fast, Medium and Fine. The projected area is 0.68143 m² on all three grids. The narrow channel is only 3.6 cells across on Fast and 7.2 on Fine. The test `Geometry.NozzleThroatFollowsStlAcrossGrids` checks transverse wall intersections against the 48-sided bore. Interpolation cannot recover walls or channels missing from the mask. Flow rates through the bore remain unvalidated.
+For `Nozzle.stl` scaled to 1 m at 12 m/s and zero angles, drag is 66.68, 61.87 and 59.17 N on Fast, Medium and Fine. The projected area is 0.68143 m² on all three grids. The narrow channel is only 3.6 cells across on Fast and 7.2 on Fine. The test `Geometry.NozzleThroatFollowsStlAcrossGrids` checks transverse wall intersections against the 48-sided bore. Interpolation cannot recover walls or channels missing from the mask. Flow rates through the bore remain unvalidated.
 
 ### Local refinement comparison
 
-The table compares the same sphere and nozzle at 12 m/s. Node counts include the full base grid and the fine grid with its ghost layer. Times are single local Release measurements for preparing and solving the sphere without rendering.
+The table compares the same sphere and nozzle at 12 m/s. Node counts include the full base grid and the fine grid with its ghost layer. The last two columns give the standard deviation of drag over the averaging window.
 
-| Preset | Cells per L near wall | Stored nodes | Sphere Cᴅ | Nozzle Cᴅ | Sphere time |
-|---|---:|---:|---:|---:|---:|
-| Fast | 10 | 128,000 | 0.666 | 1.114 | 1.5 s |
-| Fast with local refinement | 20 | 255,008 | 0.543 | 0.949 | 5.4 s |
-| Fine | 20 | 1,024,000 | 0.540 | 0.985 | 26.1 s |
-| Medium with local refinement | 28 | 687,632 | 0.511 | 0.939 | 20.3 s |
-| Fine with local refinement | 40 | 1,978,808 | 0.534 | 0.838 | 81.7 s |
+| Preset | Cells per L near wall | Stored nodes | Sphere Cᴅ | Nozzle Cᴅ | Sphere σ | Nozzle σ |
+|---|---:|---:|---:|---:|---:|---:|
+| Fast | 10 | 128,000 | 0.665 | 1.109 | 0.064 N | 0.663 N |
+| Fast with local refinement | 20 | 255,008 | 0.541 | 0.952 | 0.091 N | 1.712 N |
+| Fine | 20 | 1,024,000 | 0.538 | 0.984 | 0.104 N | 1.767 N |
+| Medium with local refinement | 28 | 687,632 | 0.507 | 0.954 | 0.165 N | 4.882 N |
+| Fine with local refinement | 40 | 1,978,808 | 0.512 | 0.819 | 0.132 N | 4.399 N |
 
-With the same near-wall spacing, the refined Fast result differs from uniform Fine by 0.6% for the sphere and 3.7% for the nozzle. The difference depends on the geometry and the location of the interface. The sphere results vary non-monotonically with refinement. Nozzle drag still changes by about 11% between refined Medium and refined Fine. Check more than one resolution when comparing small changes in force.
+With the same near-wall spacing, the refined Fast result differs from uniform Fine by 0.6% for the sphere and 3.3% for the nozzle. The difference depends on the geometry and the location of the interface. The sphere results vary non-monotonically with refinement. Nozzle drag falls by 14.2% from refined Medium to refined Fine. Check more than one resolution when comparing small changes in force.
+
+### Alternating drag on fine substeps
+
+For a 1 × 0.5 × 0.4 m box at 12 m/s and zero angles on Fast with local refinement, the previous solver (`6b94df7`) gave mean drag of 34.683 N on odd substeps and −3.347 N on even substeps. With the updated ramp, grid coupling and wall stabilization, these means are 15.206 and 15.205 N. The overall mean changes from 15.668 to 15.205 N and σ falls from 19.084 to 0.046 N. Both runs use all 724 samples in the averaging window. The built-in box and its binary STL equivalent give the same result.
+
+On the uniform Fine grid with the same 50 mm wall spacing, box drag changes from 15.692 to 15.601 N and σ falls from 0.332 to 0.050 N. The difference in mean drag between refined Fast and uniform Fine increases from 0.15% to 2.53% relative to Fine. Reducing the oscillation alone does not establish the accuracy of the mean.
+
+Slow drift can still dominate σ. For the nozzle on Medium with local refinement, the odd and even means differ by 0.014 N, yet the means of the first and second halves of the averaging window differ by 15.4% of the overall mean. A small odd-even difference alone cannot establish steady flow.

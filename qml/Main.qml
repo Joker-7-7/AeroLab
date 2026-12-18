@@ -682,6 +682,15 @@ ApplicationWindow {
                             font.pixelSize: 13
                         }
                         Label {
+                            objectName: "dragOscillationWarning"
+                            visible: root.ready && root.numbers.dragOscillationWarning === true
+                            width: Math.min(390, view.width - forceLegend.width - 86)
+                            wrapMode: Text.Wrap
+                            text: qsTr("Drag changes sharply between steps. Numerical oscillations may inflate σ. Compare grid resolutions.")
+                            color: "#fac674"
+                            font.pixelSize: 13
+                        }
+                        Label {
                             objectName: "pressureRange"
                             visible: root.ready
                             text: qsTr("Static pressure  p − p∞   %1 Pa")

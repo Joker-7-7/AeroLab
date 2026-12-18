@@ -54,6 +54,15 @@ inline void forEachWallLink(const Grid& d, auto visit)
 
 using Populations = std::array<float, 19>;
 
+// Post-collision non-equilibrium stress at one fluid node next to a wall.
+struct WallStress
+{
+    float xx = 0, yy = 0, zz = 0, xy = 0, xz = 0, yz = 0;
+};
+
+bool collide(const Populations& in, Populations& out, float tau, float acceleration,
+             WallStress* previous = nullptr);
+
 struct WallLink
 {
     int fluid, wall, outgoing, incoming;

@@ -137,8 +137,10 @@ Populations reconstruct(const Moments& m)
     pair(17, m.jy - m.jz, m.yy + m.zz - 2 * m.yz, diagonal);
     return out;
 }
+} // namespace
 
-bool collide(const Populations& in, Populations& out, float tau, float acceleration)
+bool lattice::collide(const Populations& in, Populations& out, float tau, float acceleration,
+                      WallStress* previous)
 {
     auto m = moments(in);
     if (!(m.rho > 0.7f && m.rho < 1.3f))
@@ -162,18 +164,34 @@ bool collide(const Populations& in, Populations& out, float tau, float accelerat
         std::sqrt(m.xx * m.xx + m.yy * m.yy + m.zz * m.zz + 2 * (m.xy * m.xy + m.xz * m.xz + m.yz * m.yz));
     const float tauEff = 0.5f * (tau + std::sqrt(tau * tau + 18 * std::sqrt(2.f) * cs * cs * norm * inv));
     const float retained = 1 - 1 / tauEff;
+    WallStress stress{retained * m.xx, retained * m.yy, retained * m.zz,
+                      retained * m.xy, retained * m.xz, retained * m.yz};
+    if (previous)
+    {
+        // Near tau = 0.5 the stress can reverse sign almost undamped at each reflection.
+        // Time-centre only the non-equilibrium tensor at wall-adjacent fluid sites.
+        // A steady stress is a fixed point. Density, momentum and forcing use this step.
+        const auto blend = [](float a, float b) { return 0.5f * (a + b); };
+        stress = {blend(previous->xx, stress.xx), blend(previous->yy, stress.yy),
+                  blend(previous->zz, stress.zz), blend(previous->xy, stress.xy),
+                  blend(previous->xz, stress.xz), blend(previous->yz, stress.yz)};
+        *previous = stress;
+    }
+
     // Apply the equilibrium difference f_eq(u + du) - f_eq(u) during spin-up.
-    m.xx = xx + retained * m.xx + acceleration * (2 * m.jx + m.rho * acceleration);
-    m.yy = yy + retained * m.yy;
-    m.zz = zz + retained * m.zz;
-    m.xy = xy + retained * m.xy + acceleration * m.jy;
-    m.xz = xz + retained * m.xz + acceleration * m.jz;
-    m.yz = yz + retained * m.yz;
+    m.xx = xx + stress.xx + acceleration * (2 * m.jx + m.rho * acceleration);
+    m.yy = yy + stress.yy;
+    m.zz = zz + stress.zz;
+    m.xy = xy + stress.xy + acceleration * m.jy;
+    m.xz = xz + stress.xz + acceleration * m.jz;
+    m.yz = yz + stress.yz;
     m.jx += m.rho * acceleration;
     out = reconstruct(m);
     return true;
 }
 
+namespace
+{
 std::vector<WallLink> wallLinks(const Grid& d)
 {
     std::vector<WallLink> links;
@@ -204,12 +222,16 @@ struct Level
     std::vector<Populations> current, next;
     std::array<int, 19> offsets{};
     std::vector<WallLink> links;
-    std::vector<std::uint8_t> skip;
+    // Negative for skipped sites, zero for bulk fluid, otherwise a one-based
+    // index into wallStress. Each fluid node has one writer regardless of link count.
+    std::vector<int> site;
+    std::vector<lattice::WallStress> wallStress;
 
     Level(const Grid& grid, float relaxation, const RefinedGrid* covered = nullptr)
         : d(grid), tau(relaxation), current(d.solid.size(), reconstruct({1, 0, 0, 0, 0, 0, 0, 0, 0, 0})),
-          next(current), skip(d.solid)
+          next(current), site(d.solid.size())
     {
+        std::ranges::transform(d.solid, site.begin(), [](auto solid) { return solid ? -1 : 0; });
         for (int q = 0; q < 19; ++q)
         {
             const auto c = directions[q];
@@ -218,6 +240,14 @@ struct Level
         if (!covered)
         {
             links = wallLinks(d);
+            for (const auto& link : links)
+            {
+                if (!site[link.fluid])
+                {
+                    wallStress.emplace_back();
+                    site[link.fluid] = static_cast<int>(wallStress.size());
+                }
+            }
             return;
         }
 
@@ -229,7 +259,7 @@ struct Level
             for (int y = 1; y < f.height() - 1; ++y)
             {
                 const int start = d.index(f.x0 + 1, f.y0 + y, f.z0 + z);
-                std::fill_n(skip.begin() + start, f.width() - 2, 1);
+                std::fill_n(site.begin() + start, f.width() - 2, -1);
             }
         }
     }
@@ -269,7 +299,8 @@ struct Level
                 const int start = d.index(0, y, z);
                 for (int i = start + 1; i < start + d.nx - 1; ++i)
                 {
-                    if (skip[i])
+                    const int index = site[i];
+                    if (index < 0)
                     {
                         continue;
                     }
@@ -278,7 +309,8 @@ struct Level
                     {
                         f[q] = current[i - offsets[q]][q];
                     }
-                    invalid |= !collide(f, next[i], tau, acceleration);
+                    auto* history = index ? &wallStress[index - 1] : nullptr;
+                    invalid |= !lattice::collide(f, next[i], tau, acceleration, history);
                 }
                 if (outer)
                 {
@@ -380,6 +412,32 @@ Populations lattice::rescale(const Populations& f, float factor)
     return eq;
 }
 
+bool Result::dragOscillationWarning() const
+{
+    // The second difference cancels linear drift. Dividing by four gives the exact
+    // amplitude of a step-to-step alternation, even with a sloping baseline.
+    double sum = 0;
+    size_t count = 0;
+    for (size_t i = 1; i + 1 < forceHistory.size(); ++i)
+    {
+        const auto& a = forceHistory[i - 1];
+        const auto& b = forceHistory[i];
+        const auto& c = forceHistory[i + 1];
+        if (a.inAverage && b.inAverage && c.inAverage)
+        {
+            const double oscillation = ((b.drag - a.drag) + (b.drag - c.drag)) * 0.25;
+            sum += oscillation * oscillation;
+            ++count;
+        }
+    }
+    if (count < 2)
+    {
+        return false;
+    }
+    const double amplitude = std::sqrt(sum / count);
+    return amplitude > 0.5 * fluctuation && amplitude > 0.05 * std::abs(drag);
+}
+
 Result solve(const Domain& d, double speed, std::stop_token stop, Progress report)
 {
     d.validate();
@@ -409,7 +467,8 @@ Result solve(const Domain& d, double speed, std::stop_token stop, Progress repor
     const double velocityUnit = speed / inlet;
     const double wallStepTime = dx / velocityUnit;
     const double forceUnit = airDensity * dx * dx * velocityUnit * velocityUnit;
-    const int steps = static_cast<int>(std::ceil(6.0 * d.resolution / std::max(0.015f, inlet)));
+    const int targetWallSteps = static_cast<int>(std::ceil(6.0 * wallResolution / std::max(0.015f, inlet)));
+    const int steps = (targetWallSteps + ratio - 1) / ratio;
     const int averaging = 2 * (steps / 6);
     result.forceHistory.reserve(ratio * steps);
 
@@ -436,10 +495,16 @@ Result solve(const Domain& d, double speed, std::stop_token stop, Progress repor
             }
         }
     }
-    const int rampSteps = steps / 6;
+    // Sample the same smooth ramp as a uniform grid at the wall resolution.
+    // Splitting each coarse increment equally excites an alternating wall impulse.
+    const int rampSteps = targetWallSteps / 6;
+    const int rampEnd = (rampSteps + ratio - 1) / ratio;
+    const auto inletAt = [=](int wallStep) {
+        const float t = std::min(1.f, float(wallStep) / rampSteps);
+        return inlet * t * t * (3 - 2 * t);
+    };
     Vec3 sum;
     double sumSquaredDrag = 0;
-    float previousInlet = 0;
     int previous = 0;
     for (int step = 1; step <= steps; ++step)
     {
@@ -448,15 +513,13 @@ Result solve(const Domain& d, double speed, std::stop_token stop, Progress repor
             return {};
         }
 
-        // A sudden start excites a slowly decaying odd/even pressure mode at the wall.
-        float acceleration = 0;
-        if (step <= rampSteps + 1)
+        const int wallStep = step * ratio;
+        const float start = inletAt(wallStep - ratio);
+        const float end = inletAt(wallStep);
+        // Fill both alternating boundary buffers with the final inlet state.
+        if (step <= rampEnd + 1)
         {
-            const float t = std::min(1.f, float(step) / rampSteps);
-            const float u = inlet * t * t * (3 - 2 * t);
-            acceleration = u - previousInlet;
-            previousInlet = u;
-            const auto eq = reconstruct({1, u, 0, 0, u * u, 0, 0, 0, 0, 0});
+            const auto eq = reconstruct({1, end, 0, 0, end * end, 0, 0, 0, 0, 0});
             for (const int i : farField)
             {
                 base.next[i] = eq;
@@ -475,19 +538,20 @@ Result solve(const Domain& d, double speed, std::stop_token stop, Progress repor
                 sumSquaredDrag += impulse.x * impulse.x;
             }
         };
-        const auto impulse = base.advance(acceleration, true);
+        const auto impulse = base.advance(end - start, true);
         if (fine)
         {
-            // Coarse prediction, fine subcycling, then synchronize both levels at t + dt.
-            recordForce(fine->advance(0.5f * acceleration, false));
+            const float mid = inletAt(wallStep - 1);
+            recordForce(fine->advance(mid - start, false));
             if (stop.stop_requested())
             {
                 return {};
             }
-            coupling->fillGhosts(base.current, fine->current, fine->next);
-            recordForce(fine->advance(0.5f * acceleration, false));
+            // Both fine boundaries use the same prediction before restriction changes
+            // the overlapping parents. The second advance swaps in the full-step ghosts.
+            coupling->advanceGhosts(base.current, fine->current, fine->next);
+            recordForce(fine->advance(end - mid, false));
             coupling->restrictToCoarse(fine->current, base.current);
-            coupling->fillGhosts(base.current, fine->current);
         }
         else
         {
