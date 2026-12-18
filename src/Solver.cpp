@@ -438,6 +438,43 @@ bool Result::dragOscillationWarning() const
     return amplitude > 0.5 * fluctuation && amplitude > 0.05 * std::abs(drag);
 }
 
+std::pair<double, double> Result::pressureRange(const Domain& d) const
+{
+    d.validate();
+    if (pressure.size() != d.nodeCount())
+    {
+        throw std::invalid_argument("FieldSizeMismatch");
+    }
+
+    // The inlet corner is always fluid and outside the refinement block.
+    double low = pressure.front(), high = low;
+    const auto include = [&](const Grid& grid, size_t offset, int margin, const RefinedGrid* block) {
+        for (int z = margin; z < grid.nz - margin; ++z)
+        {
+            for (int y = margin; y < grid.ny - margin; ++y)
+            {
+                for (int x = margin; x < grid.nx - margin; ++x)
+                {
+                    const int i = grid.index(x, y, z);
+                    if (grid.solid[i] || (block && block->covers(x, y, z)))
+                    {
+                        continue;
+                    }
+                    const double value = pressure[offset + i];
+                    low = std::min(low, value);
+                    high = std::max(high, value);
+                }
+            }
+        }
+    };
+    include(d, 0, 0, d.fine ? &*d.fine : nullptr);
+    if (d.fine)
+    {
+        include(*d.fine, d.solid.size(), 1, nullptr);
+    }
+    return {low, high};
+}
+
 Result solve(const Domain& d, double speed, std::stop_token stop, Progress report)
 {
     d.validate();

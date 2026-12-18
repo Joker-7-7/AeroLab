@@ -7,6 +7,7 @@
 #include <optional>
 #include <stop_token>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace flow
@@ -146,6 +147,10 @@ struct Result
 
     // Check for large step-to-step oscillations using only the averaging window.
     bool dragOscillationWarning() const;
+
+    // Minimum and maximum gauge pressure (Pa) over active fluid nodes of the solved domain.
+    // Excludes covered parents and fine ghost nodes. Requires a complete pressure field.
+    [[nodiscard]] std::pair<double, double> pressureRange(const Domain& domain) const;
 
     // Applies to both grid nodes and interpolated gauge pressures on streamlines.
     std::optional<double> pressureCoefficient(double gaugePressure) const

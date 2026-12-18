@@ -414,6 +414,7 @@ TEST(Solver, ZeroAndInvalidSpeed)
     EXPECT_EQ(result.steps, 0);
     EXPECT_TRUE(result.forceHistory.empty());
     ASSERT_EQ(result.pressure.size(), d.solid.size());
+    EXPECT_EQ(result.pressureRange(d), std::make_pair(0.0, 0.0));
     EXPECT_TRUE(std::all_of(result.pressure.begin(), result.pressure.end(), [](double p) { return p == 0; }));
     EXPECT_TRUE(trace(d, result.velocity, 0).empty());
     EXPECT_THROW(solve(d, -1), std::invalid_argument);
@@ -731,6 +732,7 @@ TEST(Solver, CancellationDoesNotPublishPartialResult)
     EXPECT_TRUE(stop.stop_requested());
     EXPECT_TRUE(result.velocity.empty());
     EXPECT_TRUE(result.pressure.empty());
+    EXPECT_THROW(static_cast<void>(result.pressureRange(d)), std::invalid_argument);
     EXPECT_TRUE(result.forceHistory.empty());
     EXPECT_FALSE(result.liftCoefficient);
     EXPECT_FALSE(result.sideCoefficient);
@@ -1123,6 +1125,44 @@ TEST(Solver, EqualReynoldsNumberPreservesDragCoefficient)
     ASSERT_TRUE(cp && scaledCp);
     EXPECT_NEAR(*cp, *scaledCp, 1e-5);
     std::cout << "Rotated cube Cd = " << r.coefficient << "\n";
+}
+
+TEST(Visualization, PressureRangeExcludesSolidNodes)
+{
+    const auto d = prepare({});
+    Result result;
+    result.pressure.assign(d.nodeCount(), 3);
+    result.pressure.back() = 7;
+    const auto solid = std::find(d.solid.begin(), d.solid.end(), 1);
+    ASSERT_NE(solid, d.solid.end());
+    result.pressure[solid - d.solid.begin()] = 0;
+
+    EXPECT_EQ(result.pressureRange(d), std::make_pair(3.0, 7.0));
+}
+
+TEST(Refinement, PressureRangeUsesOnlyActiveFluidNodes)
+{
+    Settings s;
+    s.refine = true;
+    const auto d = prepare(s);
+    ASSERT_TRUE(d.fine);
+    const auto& f = *d.fine;
+    const auto offset = d.solid.size();
+    Result result;
+    result.pressure.assign(d.nodeCount(), 0);
+    result.pressure[d.index(f.x0 - 1, f.y0, f.z0)] = -3;
+    result.pressure[offset + f.index(1, 1, 1)] = 7;
+
+    // Larger extrema in the covered parent, ghost layer and solid must be ignored.
+    result.pressure[d.index(f.x0, f.y0, f.z0)] = -30;
+    result.pressure[offset + f.index(0, 1, 1)] = 70;
+    const auto solid = std::find(f.solid.begin(), f.solid.end(), 1);
+    ASSERT_NE(solid, f.solid.end());
+    result.pressure[offset + (solid - f.solid.begin())] = -50;
+    EXPECT_EQ(result.pressureRange(d), std::make_pair(-3.0, 7.0));
+
+    result.pressure.resize(offset);
+    EXPECT_THROW(static_cast<void>(result.pressureRange(d)), std::invalid_argument);
 }
 
 TEST(Visualization, PressureInterpolationExcludesSolidNodes)

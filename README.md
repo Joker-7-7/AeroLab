@@ -48,7 +48,7 @@ AeroLab requires CMake 3.24 or later. The local build was tested with MSVC 2022 
 Run these PowerShell commands from the project root. Adjust `GTEST_SOURCE_DIR` to point to your local GoogleTest source tree.
 
 ```powershell
-cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DGTEST_SOURCE_DIR=D:/libs/googletest/src/googletest
+cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DGTEST_SOURCE_DIR=../googletest
 cmake --build build --config Release --parallel
 ctest --test-dir build -C Release --output-on-failure
 cmake --install build --config Release --prefix "$PWD/build/AeroLab"
@@ -59,7 +59,17 @@ You can omit `GTEST_SOURCE_DIR` if you have GoogleTest installed for the selecte
 
 The `Viewer.Window`, `Viewer.Language` and `Scene.ForceVectors` tests require a graphical session. Pass `-LE gui` to CTest to skip them. Set `AEROLAB_SCREENSHOTS` to an existing directory to save screenshots from the GUI tests. The three `Resolution/SphereGrid` tests run full simulations and account for most of the test time.
 
+If the Windows test executable cannot locate Qt plugins or QML imports, set these paths in the test shell. `QT6DIR` must point to the Qt installation used for the build.
+
+```powershell
+$env:QT_PLUGIN_PATH = Join-Path $env:QT6DIR 'plugins'
+$env:QML_IMPORT_PATH = Join-Path $env:QT6DIR 'qml'
+ctest --test-dir build -C Release -L gui --output-on-failure
+```
+
 Building the interface requires Qt LinguistTools. The QML source strings are in English. After editing them, run `cmake --build build --config Release --target update_translations` to update the Russian catalog, then translate the new entries in [qml_ru.ts](qml/translations/qml_ru.ts). Qt compiles the catalog and embeds it in the application at build time.
+
+For development, see the [architecture](docs/architecture.md), [coding rules](docs/coding-rules.md) and [conventions](docs/conventions.md).
 
 ## Windows builds and releases
 
@@ -73,6 +83,8 @@ The workflow runs the core and GUI tests. The viewer loads the installed Qt and 
 To publish a release, push a tag matching `vMAJOR.MINOR.PATCH`, for example `v0.1.0`. After the tests pass, the release job uploads both artifacts and `SHA256SUMS.txt` to [GitHub Releases](https://github.com/Joker-7-7/AeroLab/releases). Manual runs produce the same artifacts without publishing a release.
 
 ## Numerical model
+
+See [units, field layout and regression checks](docs/numerical-model.md) for the corresponding C++ data structures and tests.
 
 The solver uses a kinetic equation with a relaxation term.
 

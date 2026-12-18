@@ -200,30 +200,7 @@ void FlowView::calculate(const flow::Settings& settings, std::stop_token stop)
         {
             return;
         }
-        // Exclude solid placeholders, covered parents and fine ghost nodes from the colour range.
-        double pMin = r.pressure.front(), pMax = pMin;
-        const auto includePressure = [&](const flow::Grid& grid, size_t offset, int margin) {
-            for (int z = margin; z < grid.nz - margin; ++z)
-            {
-                for (int y = margin; y < grid.ny - margin; ++y)
-                {
-                    for (int x = margin; x < grid.nx - margin; ++x)
-                    {
-                        const int i = grid.index(x, y, z);
-                        if (!grid.solid[i] && !(offset == 0 && d.fine && d.fine->covers(x, y, z)))
-                        {
-                            pMin = std::min(pMin, r.pressure[offset + i]);
-                            pMax = std::max(pMax, r.pressure[offset + i]);
-                        }
-                    }
-                }
-            }
-        };
-        includePressure(d, 0, 0);
-        if (d.fine)
-        {
-            includePressure(*d.fine, d.solid.size(), 1);
-        }
+        const auto [pMin, pMax] = r.pressureRange(d);
         Snapshot state{d.surface,          makeLines(r.velocity, r.pressure),
                        settings.speed > 0, std::max(std::abs(pMin), std::abs(pMax)),
                        r.dynamicPressure,  {r.drag, r.sideForce, r.lift}};
