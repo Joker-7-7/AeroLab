@@ -45,10 +45,23 @@ force sums use `double`. [The solver](../src/Solver.cpp) rounds the combined
 rest correction once per fluid node. Rounding after each wall link makes
 the result depend on visit order and can break mirror symmetry.
 
+For each active level, `solve` checks the stored `float` relaxation time
+before stepping. The molecular lattice viscosity is (τ − 0.5) / 3.
+If τ rounds to 0.5, `solve` throws `std::invalid_argument("InsufficientRelaxationPrecision")`.
+The base level has the smaller τ when local refinement is enabled.
+
+The [grid checks](../README.md#grid-and-precision-checks) use face and edge
+neighbours from D3Q19 to test connectivity. Corner contact alone cannot
+join two groups of solid nodes. The test only runs after domain validation
+has established a fluid layer around the solid mask.
+
 Use the following [core tests](../tests/FlowTests.cpp) as starting points.
 
 | Change | Behavior to preserve | Test |
 |---|---|---|
+| Geometry | Detect an inclined plate split across disconnected strips | `Geometry.DetectsDisconnectedPlatesOnTheWallGrid` |
+| Precision | Reject loss of molecular viscosity even with a finer wall grid | `Solver.RejectsRelaxationRoundedToHalfOnEitherGridMode` |
+| Drag drift | Compare equal halves without startup samples | `Solver.DragDriftSeparatesMeanShiftFromNoiseAndStartup` |
 | Wall reflection | Mass balance and transferred momentum | `Solver.WallInterpolationConservesMassAndTransfersMomentum` |
 | Accumulation order | Mirroring the flow reverses only the corresponding transverse force | `Solver.MirroredFlowReversesOnlyTheCorrespondingTransverseForce` |
 | Grid coupling | Linear density transfer at both fine substeps | `Refinement.TransfersLinearDensityAcrossAllFacesAndHalfSteps` |

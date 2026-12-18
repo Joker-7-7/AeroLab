@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <span>
 #include <stdexcept>
 
@@ -438,6 +439,40 @@ bool Result::dragOscillationWarning() const
     return amplitude > 0.5 * fluctuation && amplitude > 0.05 * std::abs(drag);
 }
 
+std::optional<DragDrift> Result::dragDrift() const
+{
+    const auto count = std::ranges::count_if(forceHistory, &ForceSample::inAverage);
+    const auto half = count / 2;
+    if (half < 2)
+    {
+        return std::nullopt;
+    }
+
+    double first = 0, second = 0;
+    std::ptrdiff_t index = 0;
+    for (const auto& sample : forceHistory)
+    {
+        if (!sample.inAverage)
+        {
+            continue;
+        }
+        if (index < half)
+        {
+            first += sample.drag;
+        }
+        else if (index >= count - half)
+        {
+            second += sample.drag;
+        }
+        ++index;
+    }
+    first /= half;
+    second /= half;
+    // Require a material change in mean load and suppress small shifts in a noisy signal.
+    const double change = std::abs(second - first);
+    return DragDrift{first, second, change > 0.05 * std::abs(drag) && change > 0.5 * fluctuation};
+}
+
 std::pair<double, double> Result::pressureRange(const Domain& d) const
 {
     d.validate();
@@ -500,7 +535,16 @@ Result solve(const Domain& d, double speed, std::stop_token stop, Progress repor
     const double dx = d.length / wallResolution;
     // Keep Mach small and match the physical Reynolds number with nu_l = (tau-0.5)/3.
     const float inlet = static_cast<float>(std::min(0.055, 0.12 * result.reynolds / wallResolution));
-    const float tau = static_cast<float>(0.5 + 3 * inlet * d.resolution / result.reynolds);
+    const auto relaxation = [&](int resolution) {
+        const float tau = static_cast<float>(0.5 + 3 * inlet * resolution / result.reynolds);
+        // Rounding to 0.5 removes molecular viscosity from the collision model.
+        if (tau <= 0.5f)
+        {
+            throw std::invalid_argument("InsufficientRelaxationPrecision");
+        }
+        return tau;
+    };
+    const float tau = relaxation(d.resolution);
     const double velocityUnit = speed / inlet;
     const double wallStepTime = dx / velocityUnit;
     const double forceUnit = airDensity * dx * dx * velocityUnit * velocityUnit;
@@ -514,7 +558,7 @@ Result solve(const Domain& d, double speed, std::stop_token stop, Progress repor
     std::optional<lattice::Coupling> coupling;
     if (d.fine)
     {
-        const float fineTau = static_cast<float>(0.5 + 3 * inlet * wallResolution / result.reynolds);
+        const float fineTau = relaxation(wallResolution);
         fine.emplace(*d.fine, fineTau);
         coupling.emplace(d, *d.fine, tau, fineTau);
     }

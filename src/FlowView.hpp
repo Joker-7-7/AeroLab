@@ -55,6 +55,8 @@ class FlowView : public QQuickVTKItem
     Q_INVOKABLE void simulate(int shape, const QUrl& file, double xMm, double yMm, double zMm, double speed,
                               double azimuth, double elevation, int resolution, GridMode mode = UniformGrid);
     Q_INVOKABLE void cancel();
+    // On-demand snapshot of the completed run in seconds and newtons. Empty without samples.
+    [[nodiscard]] Q_INVOKABLE QVariantMap forceSeries() const;
     [[nodiscard]] Q_INVOKABLE bool saveForceHistory(const QUrl& file) const;
     Q_INVOKABLE void advanceFlow(double seconds);
     Q_INVOKABLE void camera(int view);

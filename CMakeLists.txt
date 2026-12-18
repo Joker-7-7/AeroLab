@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.24)
 if(POLICY CMP0207)
     cmake_policy(SET CMP0207 NEW)
 endif()
-project(AeroLab VERSION 0.1.0 LANGUAGES CXX)
+project(AeroLab VERSION 0.2.0 LANGUAGES CXX)
 configure_file(examples/Nozzle.stl examples/Nozzle.stl COPYONLY)
 
 set(CMAKE_CXX_STANDARD 20)
@@ -45,7 +45,8 @@ if(BUILD_GUI)
     target_link_libraries(AeroLab PRIVATE FlowUi)
     vtk_module_autoinit(TARGETS AeroLab MODULES ${VTK_LIBRARIES})
 
-    set(qml_files qml/Main.qml qml/Parameter.qml qml/ShapeButton.qml qml/Metric.qml qml/FlowError.qml)
+    set(qml_files qml/Main.qml qml/Parameter.qml qml/ShapeButton.qml qml/Metric.qml qml/FlowError.qml
+        qml/ForceChart.qml)
     qt_add_translations(FlowUi
         TS_FILES qml/translations/qml_ru.ts
         SOURCES ${qml_files}

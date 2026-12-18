@@ -512,6 +512,35 @@ RefinedGrid refinement(const Grid& base, Vec3 extent, double tolerance)
     return f;
 }
 
+// A connected body may appear as separate strips on a coarse grid. Use the same
+// face and edge neighbours as D3Q19. validate() guarantees a fluid boundary.
+bool hasDisconnectedSolids(const Grid& grid)
+{
+    auto remaining = grid.solid;
+    const auto seed = std::ranges::find(remaining, 1);
+    if (seed == remaining.end())
+    {
+        return false;
+    }
+    std::vector<int> pending{static_cast<int>(seed - remaining.begin())};
+    *seed = 0;
+    while (!pending.empty())
+    {
+        const int node = pending.back();
+        pending.pop_back();
+        for (const auto c : lattice::directions)
+        {
+            const int next = node + grid.index(c.x, c.y, c.z);
+            if (remaining[next])
+            {
+                remaining[next] = 0;
+                pending.push_back(next);
+            }
+        }
+    }
+    return std::ranges::find(remaining, 1) != remaining.end();
+}
+
 void checkWalls(const Grid& g, int margin, const RefinedGrid* block = nullptr)
 {
     const int x0 = (block ? block->x0 : 0) + margin, x1 = x0 + (block ? block->width() : g.nx) - 2 * margin;
@@ -666,14 +695,27 @@ Domain prepare(const Settings& s)
     }
     d.area = projectedArea(s, frame.axial, mesh);
     d.validate();
+    if (s.shape == Shape::Box)
+    {
+        if (hasDisconnectedSolids(walls))
+        {
+            throw std::runtime_error("DisconnectedBox");
+        }
+        const double thickness = std::min({s.size.x, s.size.y, s.size.z}) * walls.resolution / length;
+        if (thickness < 2)
+        {
+            d.thinBoxCells = thickness;
+        }
+    }
     if (s.shape == Shape::Stl)
     {
         const auto support = findWallCuts(walls, locator);
         const auto singleLayer = [](const vtkBoundingBox& box) {
             return box.GetLength(0) == 0 || box.GetLength(1) == 0 || box.GetLength(2) == 0;
         };
-        d.stlResolutionWarning =
-            std::ranges::any_of(support, singleLayer) || hasUnresolvedStlDetail(walls, locator);
+        d.stlResolutionWarning = std::ranges::any_of(support, singleLayer) ||
+                                 (support.size() == 1 && hasDisconnectedSolids(walls)) ||
+                                 hasUnresolvedStlDetail(walls, locator);
     }
     return d;
 }

@@ -112,6 +112,32 @@ void FlowView::cancel()
     emit statusChanged();
 }
 
+QVariantMap FlowView::forceSeries() const
+{
+    if (forceHistory_.empty())
+    {
+        return {};
+    }
+    QVariantList time, drag, side, lift;
+    for (auto* values : {&time, &drag, &side, &lift})
+    {
+        values->reserve(forceHistory_.size());
+    }
+    int start = -1;
+    for (const auto& sample : forceHistory_)
+    {
+        if (sample.inAverage && start < 0)
+        {
+            start = static_cast<int>(time.size());
+        }
+        time.append(sample.time);
+        drag.append(sample.drag);
+        side.append(sample.sideForce);
+        lift.append(sample.lift);
+    }
+    return {{"time", time}, {"drag", drag}, {"side", side}, {"lift", lift}, {"averageStart", start}};
+}
+
 bool FlowView::saveForceHistory(const QUrl& file) const
 {
     if (forceHistory_.empty() || !file.isLocalFile())
@@ -227,6 +253,16 @@ void FlowView::calculate(const flow::Settings& settings, std::stop_token stop)
                            {"steps", r.steps},
                            {"forceSamples", static_cast<int>(r.forceHistory.size())},
                            {"cells", static_cast<int>(d.nodeCount())}};
+        if (d.thinBoxCells)
+        {
+            values.insert("thinBoxCells", *d.thinBoxCells);
+        }
+        if (const auto drift = r.dragDrift())
+        {
+            values.insert("firstDragMean", drift->firstMean);
+            values.insert("secondDragMean", drift->secondMean);
+            values.insert("dragDriftWarning", drift->warning);
+        }
         if (r.liftCoefficient && r.sideCoefficient)
         {
             values.insert("cl", *r.liftCoefficient);

@@ -1,6 +1,6 @@
 # AeroLab
 
-AeroLab is an interactive wind tunnel built with C++20, Qt Quick, and VTK. It computes three-dimensional velocity and static pressure fields, the pressure coefficient, drag, lift, side force, their coefficients, the lift-to-drag ratio, projected area and Reynolds number. This first release is designed for comparing shapes and visualizing airflow. Grid convergence and agreement with experimental data remain unverified.
+AeroLab is an interactive wind tunnel built with C++20, Qt Quick, and VTK. It computes three-dimensional velocity and static pressure fields, the pressure coefficient, drag, lift, side force, their coefficients, the lift-to-drag ratio, projected area and Reynolds number. AeroLab is designed for comparing shapes and visualizing airflow. Grid convergence and agreement with experimental data remain unverified.
 
 ![Streamlines around the Nozzle model at an airspeed of 12 m/s](examples/Nozzle.gif)
 
@@ -20,17 +20,27 @@ Use **Русский** or **English** in the top bar to switch the interface lan
 8. Leave **Reference area** blank to use the current projected area for Cd, Cl and Cy. For comparisons across angles, enter a fixed area in m², such as the wing planform area. Editing this field updates all three displayed coefficients without running the solver again. The forces, L/D and reported projected area stay the same. Clear the field to restore automatic normalization.
 9. **Forces** shows the mean drag (red), lift (green) and side force (blue) on the model. **Total** independently shows their vector sum (yellow). The legend gives values in newtons. All arrows share one scale per run and start at the center of the bounding box for illustration. Their origin does not indicate the center of pressure. Zero forces have no arrow. If only one component is nonzero, **Total** turns its arrow yellow. Rotate the view to separate arrows that overlap in projection.
 10. Under **Grid resolution**, enable **Local refinement ×2** to halve the cell size around the model, inside channels and in the near wake. Fast, Medium and Fine then resolve 20, 28 and 40 cells per model length near the body. The option is off by default. It takes more time and memory than the same preset with a uniform grid.
-11. After a run, click **Force history · CSV** to save the time series before starting another simulation. AeroLab keeps the current run in memory. Starting a new run or cancelling clears the history. At zero speed the solver takes no steps and the button stays disabled.
+11. After a run, open **Force history** to plot the three forces over time. Click **CSV** to save the same samples. Starting a new run or cancelling clears the history and closes the plot. At zero speed there are no samples, so both buttons stay disabled.
+
+### Grid and precision checks
+
+AeroLab checks the solid mask on the grid used for wall forces. With **Local refinement ×2** this is the fine grid. If a box breaks into disconnected pieces, the run stops. A connected box thinner than two cells gets a warning with the thickness in cell widths. A single STL shell that breaks into pieces also gets a warning. A model with several shells can legitimately contain separate parts.
+
+At very high Reynolds numbers, rounding can erase the molecular viscosity on the base grid. In that case the solver stops before time stepping. Choose a higher base resolution or reduce the speed or model size. Local refinement alone leaves the base spacing unchanged.
 
 ### STL resolution checks
 
-AeroLab checks the grid used for wall forces, including the fine grid when local refinement is enabled. Each closed shell consists of triangles connected by shared edges. A shell must supply the first surface contact on at least one fluid-to-solid link. If a shell, including an inner cavity, has no such contact, the simulation stops before reporting forces or coefficients.
+Each closed shell consists of triangles connected by shared edges. A shell must supply the first surface contact on at least one fluid-to-solid link. If a shell, including an inner cavity, has no such contact, the simulation stops before reporting forces or coefficients.
 
 An amber warning allows the simulation to continue when a shell's wall nodes occupy a single layer along any grid axis or when a local surface patch has no nearby grid boundary. The latter check looks for a surface within half a voxel diagonal of a node whose two surrounding layers are all fluid or all solid. These checks can miss smaller details. Compare results on finer grids and check wall thicknesses and gaps against the grid spacing. For example, a 1 m model on Fine with local refinement has 25 mm spacing near the body.
 
 ### Force history
 
 The solver records all wall steps, including the initial ramp, in `flow::Result::forceHistory`. A uniform grid records one sample per displayed step. Local refinement records two consecutive fine samples per base step. The CSV uses commas between fields and a decimal point in either interface language.
+
+The shaded part of **Full run** marks the samples used for the reported loads. Select **Averaging window** to zoom in. Click a force in the legend to hide or restore its curve. The vertical scale follows the visible curves. Move the pointer across the plot to read individual samples.
+
+The plot shows mean drag for each half of the averaging window. A drift warning appears when the absolute difference exceeds both 5% of the absolute mean drag and half the drag standard deviation σ. This flags a change large enough to affect the average relative to the load and its fluctuations. Unsteady flow can also trigger it. A small difference does not establish convergence.
 
 An amber warning indicates that step-to-step changes may inflate the drag standard deviation σ. For each three consecutive drag samples (a, b, c) in the averaging window, AeroLab calculates (2b − a − c) / 4. This cancels a linear trend and recovers the signed amplitude of a period-two oscillation. The warning appears when the root mean square of these values exceeds both half of σ and 5% of the absolute mean drag. These thresholds are diagnostic heuristics. The original samples, means and σ remain intact. Compare multiple resolutions before interpreting σ as a physical fluctuation.
 
@@ -80,7 +90,7 @@ The workflow runs the core and GUI tests. The viewer loads the installed Qt and 
 - `AeroLab-windows-x64-portable.exe` extracts the application to a private temporary directory on each launch and removes it on normal exit. No installation or administrator privileges are required.
 - `AeroLab-windows-x64.zip` contains the same application and the sample model. Extract the entire folder and run `AeroLab.exe`. Keep the DLLs and plugins alongside it.
 
-To publish a release, push a tag matching `vMAJOR.MINOR.PATCH`, for example `v0.1.0`. After the tests pass, the release job uploads both artifacts and `SHA256SUMS.txt` to [GitHub Releases](https://github.com/Joker-7-7/AeroLab/releases). Manual runs produce the same artifacts without publishing a release.
+To publish a release, push a tag matching `vMAJOR.MINOR.PATCH`, for example `v0.2.0`. After the tests pass, the release job uploads both artifacts and `SHA256SUMS.txt` to [GitHub Releases](https://github.com/Joker-7-7/AeroLab/releases). Manual runs produce the same artifacts without publishing a release.
 
 ## Numerical model
 

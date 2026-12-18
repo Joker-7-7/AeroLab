@@ -13,6 +13,7 @@ requires VTK.
 | [Refinement.cpp](../src/Refinement.cpp) | Transfer populations between the base and fine grids |
 | [Streamlines.cpp](../src/Streamlines.cpp) | Sample fields and trace streamlines |
 | [FlowView.cpp](../src/FlowView.cpp) | Adapt QML inputs, schedule and cancel work, publish results and export force history |
+| [ForceChart.qml](../qml/ForceChart.qml) | Plot a snapshot of the completed force history and select visible samples and components |
 | [Scene.cpp](../src/Scene.cpp) | Own the VTK rendering state, apply display options and control the camera |
 | [Main.cpp](../src/Main.cpp), [Main.qml](../qml/Main.qml) | Start Qt, register the view and compose the interface |
 
@@ -33,6 +34,11 @@ requires VTK.
 4. The GUI publishes properties and sends snapshots to the scene graph
    through `dispatch_async`. [Snapshot](../src/Scene.hpp) shares immutable
    surfaces and lines. The scene owns its VTK actors and renderers.
+
+The GUI thread owns the completed force history. Opening the plot calls
+`FlowView::forceSeries` to copy the same samples used for CSV into columns.
+The first sample marked `inAverage` sets the start of the displayed window.
+Closing the plot releases this copy. The solver owns the drift diagnostic.
 
 ## Display options
 

@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <fstream>
+#include <initializer_list>
 #include <iostream>
 #include <limits>
 #include <numbers>
@@ -160,6 +161,56 @@ TEST(Geometry, RejectsInvalidInputAndUnresolvedSolids)
     s.shape = Shape::Stl;
     s.azimuth = 0;
     EXPECT_THROW(prepare(s), std::invalid_argument);
+}
+
+TEST(Geometry, DetectsDisconnectedPlatesOnTheWallGrid)
+{
+    Settings s;
+    s.shape = Shape::Box;
+    s.size = {1, 0.5, 0.01};
+    s.elevation = 11;
+    for (bool refine : {false, true})
+    {
+        SCOPED_TRACE(refine);
+        s.refine = refine;
+        try
+        {
+            prepare(s);
+            FAIL() << "The inclined plate breaks into isolated strips";
+        }
+        catch (const std::runtime_error& error)
+        {
+            EXPECT_STREQ(error.what(), "DisconnectedBox");
+        }
+    }
+
+    // At 30 degrees the surface-distance test alone misses the gap between strips.
+    const StlFile file;
+    {
+        std::ofstream out(file.path);
+        out << "solid plate\n";
+        writeBlock(out, {-500, -250, -5}, {500, 250, 5});
+        out << "endsolid plate\n";
+    }
+    s.shape = Shape::Stl;
+    s.stlPath = file.path;
+    s.elevation = 30;
+    s.refine = false;
+    EXPECT_TRUE(prepare(s).stlResolutionWarning);
+}
+
+TEST(Geometry, ThinBoxWarningUsesShortestDimensionAndWallSpacing)
+{
+    Settings s;
+    s.shape = Shape::Box;
+    s.size = {0.5, 1, 0.15};
+    const auto coarse = prepare(s);
+    ASSERT_TRUE(coarse.thinBoxCells);
+    EXPECT_DOUBLE_EQ(*coarse.thinBoxCells, 1.5);
+    s.refine = true;
+    EXPECT_FALSE(prepare(s).thinBoxCells);
+    s.size.x = 0.1;
+    EXPECT_FALSE(prepare(s).thinBoxCells);
 }
 
 TEST(Geometry, ClosedAndOpenStl)
@@ -413,6 +464,7 @@ TEST(Solver, ZeroAndInvalidSpeed)
     EXPECT_FALSE(result.pressureCoefficient(0).has_value());
     EXPECT_EQ(result.steps, 0);
     EXPECT_TRUE(result.forceHistory.empty());
+    EXPECT_FALSE(result.dragDrift());
     ASSERT_EQ(result.pressure.size(), d.solid.size());
     EXPECT_EQ(result.pressureRange(d), std::make_pair(0.0, 0.0));
     EXPECT_TRUE(std::all_of(result.pressure.begin(), result.pressure.end(), [](double p) { return p == 0; }));
@@ -420,6 +472,32 @@ TEST(Solver, ZeroAndInvalidSpeed)
     EXPECT_THROW(solve(d, -1), std::invalid_argument);
     EXPECT_THROW(solve(d, std::numeric_limits<double>::quiet_NaN()), std::invalid_argument);
     EXPECT_THROW(trace(d, {}, 1), std::invalid_argument);
+}
+
+TEST(Solver, RejectsRelaxationRoundedToHalfOnEitherGridMode)
+{
+    Settings s;
+    s.size.x = 20;
+    for (bool refine : {false, true})
+    {
+        SCOPED_TRACE(refine);
+        s.refine = refine;
+        const auto d = prepare(s);
+        // At 70 m/s tau rounds to 0.5 on the base grid even though the fine tau is representable.
+        try
+        {
+            solve(d, 70);
+            FAIL() << "Expected the loss of molecular viscosity to be reported";
+        }
+        catch (const std::invalid_argument& error)
+        {
+            EXPECT_STREQ(error.what(), "InsufficientRelaxationPrecision");
+        }
+        EXPECT_EQ(solve(d, 0).velocity.size(), d.nodeCount());
+        std::stop_source stop;
+        EXPECT_NO_THROW(solve(d, 40, stop.get_token(), [&](int, auto*) { stop.request_stop(); }));
+        EXPECT_TRUE(stop.stop_requested());
+    }
 }
 
 TEST(Geometry, BinaryNozzleRetainsOpenChannel)
@@ -760,6 +838,7 @@ TEST(Solver, ForceHistoryCoversStartupAndReproducesReportedLoads)
         ASSERT_GT(averaged, 0);
         ASSERT_EQ(r.forceHistory.size(), count);
         Vec3 sum;
+        double halves[2]{};
         double squaredDeviation = 0;
         bool startupDrag = false;
         bool distinctSubsteps = false;
@@ -777,6 +856,7 @@ TEST(Solver, ForceHistoryCoversStartupAndReproducesReportedLoads)
             if (sample.inAverage)
             {
                 sum = sum + Vec3{sample.drag, sample.sideForce, sample.lift};
+                halves[i >= count - averaged / 2] += sample.drag;
                 const double deviation = sample.drag - r.drag;
                 squaredDeviation += deviation * deviation;
             }
@@ -791,6 +871,10 @@ TEST(Solver, ForceHistoryCoversStartupAndReproducesReportedLoads)
         EXPECT_NEAR(sum.y / averaged, r.sideForce, 1e-10);
         EXPECT_NEAR(sum.z / averaged, r.lift, 1e-10);
         EXPECT_NEAR(std::sqrt(squaredDeviation / averaged), r.fluctuation, 1e-10);
+        const auto drift = r.dragDrift();
+        ASSERT_TRUE(drift);
+        EXPECT_NEAR(drift->firstMean, halves[0] / (averaged / 2), 1e-10);
+        EXPECT_NEAR(drift->secondMean, halves[1] / (averaged / 2), 1e-10);
     }
 }
 
@@ -843,6 +927,34 @@ TEST(Solver, DragOscillationWarningSeparatesAlternationFromDrift)
     EXPECT_TRUE(warns({5, 10, 7, 12, 9, 14, 11, 16})); // Alternation on a rising baseline.
     EXPECT_FALSE(warns({3, 5, 7, 9, 11, 13, 15, 17}));
     EXPECT_FALSE(warns({99, 101, 99, 101, 99, 101, 99, 101}));
+}
+
+TEST(Solver, DragDriftSeparatesMeanShiftFromNoiseAndStartup)
+{
+    const auto measure = [](std::initializer_list<double> values) {
+        Result r;
+        r.forceHistory.push_back({0, 1000, 0, 0, false});
+        r.drag = std::accumulate(values.begin(), values.end(), 0.0) / values.size();
+        double variance = 0;
+        for (double value : values)
+        {
+            r.forceHistory.push_back({double(r.forceHistory.size()), value, 0, 0, true});
+            variance += (value - r.drag) * (value - r.drag);
+        }
+        r.fluctuation = std::sqrt(variance / values.size());
+        return r.dragDrift();
+    };
+    EXPECT_FALSE(measure({1, 2, 3}));
+    const auto rising = measure({3, 5, 7, 9, 11, 13, 15, 17});
+    ASSERT_TRUE(rising);
+    EXPECT_DOUBLE_EQ(rising->firstMean, 6);
+    EXPECT_DOUBLE_EQ(rising->secondMean, 14);
+    EXPECT_TRUE(rising->warning);
+    EXPECT_TRUE(measure({11, 11, 10, 9, 9}).value().warning);
+    EXPECT_TRUE(measure({-1, -1, 1, 1}).value().warning);
+    EXPECT_FALSE(measure({0, 0, 0, 0}).value().warning);
+    EXPECT_FALSE(measure({39, 39, 41, 41}).value().warning);
+    EXPECT_FALSE(measure({1, 19, 1, 19, 2, 20, 2, 20}).value().warning);
 }
 
 TEST(Refinement, PreservesFreeStreamAndHandlesCancellation)
