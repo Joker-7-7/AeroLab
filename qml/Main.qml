@@ -34,7 +34,6 @@ ApplicationWindow {
     property url stl
     property int quality: 0
     property int cameraMode: 0
-    property int lineColor: FlowView.Vorticity
     property bool initialized: false
     readonly property var names: [qsTr("Sphere"), qsTr("Cube"), qsTr("Box"), "STL"]
     readonly property var resolutions: [10, 14, 20]
@@ -67,7 +66,8 @@ ApplicationWindow {
     function run() {
         delay.stop()
         view.simulate(shape, stl, dimX.value, dimY.value, dimZ.value,
-                      speed.value, azimuth.value, elevation.value, resolutions[quality], refinement.checked)
+                      speed.value, azimuth.value, elevation.value, resolutions[quality],
+                      refinement.checked ? FlowView.LocalRefinement : FlowView.UniformGrid)
     }
     function change() {
         if (!initialized) return
@@ -78,10 +78,6 @@ ApplicationWindow {
         stl = file
         shape = 3
         run()
-    }
-    function display() {
-        view.setDisplay(lines.checked, lineColor, grid.checked, motion.checked,
-                        forces.checked, resultant.checked)
     }
 
     Component.onCompleted: {
@@ -150,12 +146,9 @@ ApplicationWindow {
         required property int mode
         horizontalPadding: root.width < 1180 ? 5 : 12
         checkable: true
-        checked: root.lineColor === mode
+        checked: view.lineColor === mode
         highlight: checked
-        onClicked: {
-            root.lineColor = checked ? mode : FlowView.Uniform
-            root.display()
-        }
+        onClicked: view.lineColor = checked ? mode : FlowView.Uniform
     }
     component Toggle: AbstractButton {
         id: check
@@ -163,7 +156,6 @@ ApplicationWindow {
         checked: true
         hoverEnabled: true
         implicitHeight: 30
-        onClicked: root.display()
         contentItem: Row {
             spacing: root.width < 1060 ? 5 : 8
             Rectangle {
@@ -574,7 +566,7 @@ ApplicationWindow {
                                 ToolTip.text: Accessible.name
                             }
                         }
-                        Toggle { id: grid; text: qsTr("Grid") }
+                        Toggle { id: grid; text: qsTr("Grid"); objectName: "gridToggle" }
                         Item { Layout.fillWidth: true }
                         RowLayout {
                             spacing: 5
@@ -609,8 +601,13 @@ ApplicationWindow {
                         anchors.fill: parent
                         objectName: "flowView"
                         focus: true
+                        linesVisible: lines.checked
+                        gridVisible: grid.checked
+                        animationEnabled: motion.checked
+                        forcesVisible: forces.checked
+                        resultantVisible: resultant.checked
                         FrameAnimation {
-                            running: view.hasLines && lines.checked && motion.checked && view.visible
+                            running: view.hasLines && view.linesVisible && view.animationEnabled && view.visible
                                      && root.visible && root.visibility !== Window.Minimized
                             onTriggered: view.advanceFlow(frameTime)
                         }

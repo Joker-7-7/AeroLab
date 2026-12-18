@@ -18,9 +18,11 @@ requires VTK.
 
 ## One simulation
 
-1. On the GUI thread, `FlowView::simulate` cancels the previous request,
-   converts millimeters to meters and queues settings and a stop token by
-   value. The view's pool runs one job at a time.
+1. On the GUI thread, `FlowView::simulate` converts millimeters to meters
+   and maps `GridMode` to the solver's refinement setting. It cancels the
+   previous request and queues the new settings and stop token by value
+   before emitting `statusChanged`. A signal handler can synchronously
+   start a replacement run. The view's pool runs one job at a time.
 2. The worker calls `prepare`, `solve` and `trace`. The solver can use OpenMP
    internally. Progress callbacks run synchronously. A preview field is
    borrowed for the callback, so the worker traces it before returning.
@@ -31,7 +33,15 @@ requires VTK.
 4. The GUI publishes properties and sends snapshots to the scene graph
    through `dispatch_async`. [Snapshot](../src/Scene.hpp) shares immutable
    surfaces and lines. The scene owns its VTK actors and renderers.
-   Display changes reuse the existing simulation.
+
+## Display options
+
+QML binds the independent toggles to `linesVisible`, `gridVisible`,
+`animationEnabled`, `forcesVisible` and `resultantVisible`. Color buttons
+select one `lineColor` mode. On `displayChanged`, the view sends a copy of
+the current `Display` options to the scene. The same options apply to new
+snapshots and to a recreated scene. Changing them preserves the current
+simulation and force history.
 
 The core determines which nodes contribute to the pressure range. The view
 chooses the symmetric display limit. The scene applies the color map.

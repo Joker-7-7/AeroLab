@@ -10,6 +10,7 @@
 #include <QQuickStyle>
 #include <QQuickWindow>
 #include <QSettings>
+#include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
 #include <vtkActorCollection.h>
@@ -110,13 +111,22 @@ QImage modelImage(QQuickWindow* window, FlowView* view)
 
 void checkMotion(QQuickWindow* window, FlowView* view, bool expected)
 {
+    // QML deliberately pauses animation while the test window is minimized.
+    if (window->visibility() == QWindow::Minimized)
+    {
+        window->showNormal();
+    }
+    ASSERT_TRUE(QTest::qWaitForWindowExposed(window, 5000));
+    QSignalSpy rendered(window, &QQuickWindow::frameSwapped);
+    window->update();
+    ASSERT_TRUE(rendered.wait(5000));
+
     const auto frame = [=] {
         const auto image = window->grabWindow();
         const auto area = view->mapRectToScene(view->boundingRect());
         const auto scale = image.devicePixelRatio();
         return image.copy(QRectF(area.topLeft() * scale, area.size() * scale).toAlignedRect());
     };
-    QTest::qWait(100); // Let the display change reach the render thread.
     const auto first = frame();
     ASSERT_FALSE(first.isNull());
     QTest::qWait(150);
@@ -338,6 +348,7 @@ TEST(Viewer, Window)
     auto* run = findItem(window->contentItem(), "runButton");
     auto* lines = findItem(window->contentItem(), "linesToggle");
     auto* motion = findItem(window->contentItem(), "motionToggle");
+    auto* grid = findItem(window->contentItem(), "gridToggle");
     auto* spin = findItem(window->contentItem(), "spinToggle");
     auto* pressure = findItem(window->contentItem(), "pressureToggle");
     auto* cp = findItem(window->contentItem(), "cpToggle");
@@ -350,28 +361,48 @@ TEST(Viewer, Window)
     EXPECT_FALSE(totalRow->isVisible());
     auto* cpRange = findItem(window->contentItem(), "cpRange");
     auto* legend = findItem(window->contentItem(), "legendTitle");
-    ASSERT_TRUE(box && run && lines && motion && spin && pressure && cp && cpRange && legend);
+    ASSERT_TRUE(box && run && lines && motion && grid && spin && pressure && cp && cpRange && legend);
     ASSERT_TRUE(view->hasLines());
+    const auto result = view->result();
+    QSignalSpy statusChanges(view, &FlowView::statusChanged);
+    QSignalSpy displayChanges(view, &FlowView::displayChanged);
+    EXPECT_EQ(view->property("lineColor").toInt(), FlowView::Vorticity);
+    EXPECT_TRUE(view->property("gridVisible").toBool());
+    // A binding must follow a programmatic change as well as a button click.
+    ASSERT_TRUE(grid->setProperty("checked", false));
+    EXPECT_FALSE(view->property("gridVisible").toBool());
+    EXPECT_TRUE(view->property("linesVisible").toBool());
+    EXPECT_TRUE(view->property("animationEnabled").toBool());
+    EXPECT_EQ(displayChanges.count(), 1);
+    ASSERT_TRUE(view->setProperty("lineColor", QVariant::fromValue(FlowView::Vorticity)));
+    EXPECT_EQ(displayChanges.count(), 1);
+    click(window, grid);
+    EXPECT_TRUE(view->property("gridVisible").toBool());
+    EXPECT_EQ(displayChanges.count(), 2);
     checkMotion(window, view, true);
     click(window, motion);
+    EXPECT_FALSE(view->property("animationEnabled").toBool());
     checkMotion(window, view, false);
-    const auto result = view->result();
     EXPECT_EQ(result.value("resultant"), result.value("force"));
     click(window, total);
+    EXPECT_TRUE(view->property("resultantVisible").toBool());
     saveScreenshot(window, "sphere-total");
     const auto summedSphere = modelImage(window, view);
     click(window, vectors);
+    EXPECT_FALSE(view->property("forcesVisible").toBool());
     EXPECT_EQ(modelImage(window, view), summedSphere);
     click(window, vectors);
     click(window, total);
     EXPECT_NEAR(result.value("cpMin").toDouble(), result.value("pressureMin").toDouble() / 88.2, 1e-10);
     EXPECT_NEAR(result.value("cpMax").toDouble(), result.value("pressureMax").toDouble() / 88.2, 1e-10);
     click(window, pressure);
+    EXPECT_EQ(view->property("lineColor").toInt(), FlowView::Pressure);
     EXPECT_TRUE(pressure->property("checked").toBool());
     EXPECT_FALSE(spin->property("checked").toBool());
     EXPECT_EQ(view->result(), result);
     saveScreenshot(window, "pressure");
     click(window, cp);
+    EXPECT_EQ(view->property("lineColor").toInt(), FlowView::PressureCoefficient);
     EXPECT_TRUE(cp->property("checked").toBool());
     EXPECT_FALSE(pressure->property("checked").toBool());
     EXPECT_TRUE(legend->property("text").toString().contains("Cₚ"));
@@ -387,9 +418,12 @@ TEST(Viewer, Window)
     EXPECT_FALSE(pressure->property("checked").toBool());
     click(window, spin);
     EXPECT_FALSE(spin->property("checked").toBool());
+    EXPECT_EQ(view->property("lineColor").toInt(), FlowView::Uniform);
     checkMotion(window, view, true);
     click(window, spin);
     EXPECT_EQ(view->progress(), 100);
+    EXPECT_EQ(view->result(), result);
+    EXPECT_TRUE(statusChanges.isEmpty());
 
     auto* cube = findItem(window->contentItem(), "shape1");
     ASSERT_NE(cube, nullptr);
@@ -510,6 +544,8 @@ TEST(Viewer, Window)
     checkMotion(window, view, true);
     click(window, lines);
     EXPECT_FALSE(lines->property("checked").toBool());
+    EXPECT_FALSE(view->property("linesVisible").toBool());
+    EXPECT_TRUE(view->property("animationEnabled").toBool());
     EXPECT_FALSE(motion->isEnabled());
     EXPECT_FALSE(pressure->isEnabled());
     EXPECT_FALSE(cp->isEnabled());
@@ -517,10 +553,12 @@ TEST(Viewer, Window)
     click(window, lines);
     checkMotion(window, view, true);
 
-    // A replacement calculation can finish before events from the old job are delivered.
+    // A synchronous restart must not let the first job publish with the replacement's stop token.
     click(window, cp);
+    QObject::connect(
+        view, &FlowView::statusChanged, view, [view] { view->simulate(1, {}, 500, 300, 200, 0, 0, 0, 10); },
+        Qt::SingleShotConnection);
     view->simulate(1, {}, 500, 300, 200, 30, 0, 0, 14);
-    view->simulate(1, {}, 500, 300, 200, 0, 0, 0, 10);
     ASSERT_TRUE(QTest::qWaitFor([&] { return !view->running(); }, 5000));
     EXPECT_EQ(view->result().value("force").toDouble(), 0);
     EXPECT_EQ(view->result().value("lift").toDouble(), 0);

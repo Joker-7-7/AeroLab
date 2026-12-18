@@ -19,7 +19,7 @@ struct Snapshot
     double dynamicPressure = 0; // Pa corresponding to Cp = 1
     flow::Vec3 force{};         // Mean drag, side force and lift in the flow frame (N).
 
-    bool hasLines() const { return lines && !lines->empty(); }
+    bool hasLines() const noexcept { return lines && !lines->empty(); }
     double forceMagnitude() const { return std::hypot(force.x, force.y, force.z); }
 };
 
