@@ -95,7 +95,9 @@ For development, see the [architecture](docs/architecture.md), [coding rules](do
 
 ## GitHub Actions builds and releases
 
-[GitHub Actions](https://github.com/Joker-7-7/AeroLab/actions/workflows/ci.yml) builds Release packages for Windows x64 and macOS arm64 on pull requests, pushes to `main`, version tags and manual runs. Windows uses MSVC 2022. The macOS job builds AeroLab with Xcode 26.3 for C++20 `std::stop_token` support. Both jobs use Qt 6.10.3, VTK 9.5.2 and GoogleTest 1.17.0. The first run builds VTK from source. Subsequent runs reuse the cached installation while the Qt version, VTK revision and [module selection](.github/ci/vtk.cmake) stay the same.
+[GitHub Actions](https://github.com/Joker-7-7/AeroLab/actions/workflows/ci.yml) runs on pull requests, pushes to `main`, version tags and manual runs. [Build](.github/workflows/ci.yml) prepares one source archive with AeroLab and GoogleTest 1.17.0. [Test](.github/workflows/test.yml) builds Release packages from that archive in parallel for Windows x64 and macOS arm64.
+
+Windows uses MSVC 2022. The macOS job builds AeroLab with Xcode 26.3 for C++20 `std::stop_token` support. Both jobs use Qt 6.10.3 and VTK 9.5.2. The first run builds VTK from source. Subsequent runs reuse the cached installation while the Qt version, VTK revision and [module selection](.github/ci/vtk.cmake) stay the same.
 
 The workflow runs the core and GUI tests on both platforms. Windows uses Mesa for the GUI tests. On macOS the workflow also verifies the signature and launches the unpacked app with the build-time Qt and VTK directories unavailable. Successful runs keep the packages for seven days.
 
@@ -103,7 +105,11 @@ The workflow runs the core and GUI tests on both platforms. Windows uses Mesa fo
 - `AeroLab-windows-x64.zip` contains the same application and the sample model. Extract the entire folder and run `AeroLab.exe`. Keep the DLLs and plugins alongside it.
 - `AeroLab-macos-arm64.zip` contains `AeroLab.app` for Apple Silicon with macOS 15 or later. Download it from a successful Actions run, extract the ZIP and open the app in Finder. Qt and VTK are bundled. The CI package uses an ad hoc signature and Gatekeeper may require approval through **System Settings → Privacy & Security** after the first launch attempt. Use **Show Package Contents** to find the sample model in `Contents/Resources/examples`.
 
-To publish a release, push a tag matching `vMAJOR.MINOR.PATCH`, for example `v0.2.0`. After both jobs pass, the release job uploads the packages and `SHA256SUMS.txt` to [GitHub Releases](https://github.com/Joker-7-7/AeroLab/releases). Manual runs produce the same artifacts without publishing a release.
+### Publishing a release
+
+1. Before the first release, create `release-macos` and `release-windows` under **Settings → Environments** and configure **Required reviewers** for each. [Publish](.github/workflows/publish.yml) checks the run's approval history and stops if either approval is missing.
+2. Push a tag matching `vMAJOR.MINOR.PATCH`, for example `v0.2.0`. Only a version tag push starts publication. Manual runs produce the same packages without publishing.
+3. Once both platforms pass, open **Review deployments** in the Actions run and approve both environments before the artifacts expire. The workflow publishes all three packages and `SHA256SUMS.txt` in a single [GitHub release](https://github.com/Joker-7-7/AeroLab/releases).
 
 ## Numerical model
 
