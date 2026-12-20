@@ -1,0 +1,56 @@
+name: Verify AeroLab macOS ZIP from run 50188233049
+
+on:
+  push:
+    branches: [codex/check-macos-artifact]
+    paths: [.github/workflows/check-macos-artifact.yml]
+
+permissions:
+  actions: read
+
+jobs:
+  scan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      ZIP: AeroLab-macos-arm64.zip
+      SHA256: da22139b761f24dee0eb0e2acc7e1544b63009dc86786d4734251a9e2ba6d7b2
+    steps:
+      - name: Fetch the original ZIP without extracting or running it
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          run-id: '50188233049'
+          artifact-ids: '17179841447'
+          merge-multiple: true
+          skip-decompress: true
+
+      - name: Check the published SHA-256 and ZIP integrity
+        run: |
+          echo "$SHA256  $ZIP" | sha256sum --check --strict
+          unzip -tq "$ZIP"
+          # Extract symlinks as plain data. Never execute bundle contents.
+          python3 -m zipfile -e "$ZIP" unpacked
+          test -s unpacked/AeroLab.app/Contents/MacOS/AeroLab
+
+      - name: Install ClamAV on the runner and refresh signatures
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends clamav clamav-freshclam
+          sudo systemctl stop clamav-freshclam
+          sudo freshclam --stdout || { echo "::error::Failed to refresh ClamAV signatures"; exit 1; }
+          clamscan --version | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Scan the original ZIP and all extracted files
+        shell: bash
+        run: |
+          sha256sum "$ZIP" | tee -a "$GITHUB_STEP_SUMMARY"
+          clamscan --recursive --infected --fail-if-cvd-older-than=3 \
+            --max-filesize=512M --max-scansize=2048M --max-files=100000 \
+            --alert-exceeds-max --alert-encrypted "$ZIP" unpacked 2>&1 | tee scan.log || {
+              echo "::error title=Scan failed::$(head -c 1000 scan.log | tr '\n' ' ')"
+              exit 1
+            }
+          cat scan.log >> "$GITHUB_STEP_SUMMARY"
+          grep -qx 'Infected files: 0' scan.log
+          echo "::notice title=ClamAV::$(grep -E '^(Scanned files|Infected files|Engine version):' scan.log | paste -sd ',' -)"
