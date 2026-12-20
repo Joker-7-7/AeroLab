@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <fstream>
+#include <initializer_list>
 #include <iostream>
 #include <limits>
 #include <numbers>
@@ -160,6 +161,56 @@ TEST(Geometry, RejectsInvalidInputAndUnresolvedSolids)
     s.shape = Shape::Stl;
     s.azimuth = 0;
     EXPECT_THROW(prepare(s), std::invalid_argument);
+}
+
+TEST(Geometry, DetectsDisconnectedPlatesOnTheWallGrid)
+{
+    Settings s;
+    s.shape = Shape::Box;
+    s.size = {1, 0.5, 0.01};
+    s.elevation = 11;
+    for (bool refine : {false, true})
+    {
+        SCOPED_TRACE(refine);
+        s.refine = refine;
+        try
+        {
+            prepare(s);
+            FAIL() << "The inclined plate breaks into isolated strips";
+        }
+        catch (const std::runtime_error& error)
+        {
+            EXPECT_STREQ(error.what(), "DisconnectedBox");
+        }
+    }
+
+    // At 30 degrees the surface-distance test alone misses the gap between strips.
+    const StlFile file;
+    {
+        std::ofstream out(file.path);
+        out << "solid plate\n";
+        writeBlock(out, {-500, -250, -5}, {500, 250, 5});
+        out << "endsolid plate\n";
+    }
+    s.shape = Shape::Stl;
+    s.stlPath = file.path;
+    s.elevation = 30;
+    s.refine = false;
+    EXPECT_TRUE(prepare(s).stlResolutionWarning);
+}
+
+TEST(Geometry, ThinBoxWarningUsesShortestDimensionAndWallSpacing)
+{
+    Settings s;
+    s.shape = Shape::Box;
+    s.size = {0.5, 1, 0.15};
+    const auto coarse = prepare(s);
+    ASSERT_TRUE(coarse.thinBoxCells);
+    EXPECT_DOUBLE_EQ(*coarse.thinBoxCells, 1.5);
+    s.refine = true;
+    EXPECT_FALSE(prepare(s).thinBoxCells);
+    s.size.x = 0.1;
+    EXPECT_FALSE(prepare(s).thinBoxCells);
 }
 
 TEST(Geometry, ClosedAndOpenStl)
@@ -413,12 +464,40 @@ TEST(Solver, ZeroAndInvalidSpeed)
     EXPECT_FALSE(result.pressureCoefficient(0).has_value());
     EXPECT_EQ(result.steps, 0);
     EXPECT_TRUE(result.forceHistory.empty());
+    EXPECT_FALSE(result.dragDrift());
     ASSERT_EQ(result.pressure.size(), d.solid.size());
+    EXPECT_EQ(result.pressureRange(d), std::make_pair(0.0, 0.0));
     EXPECT_TRUE(std::all_of(result.pressure.begin(), result.pressure.end(), [](double p) { return p == 0; }));
     EXPECT_TRUE(trace(d, result.velocity, 0).empty());
     EXPECT_THROW(solve(d, -1), std::invalid_argument);
     EXPECT_THROW(solve(d, std::numeric_limits<double>::quiet_NaN()), std::invalid_argument);
     EXPECT_THROW(trace(d, {}, 1), std::invalid_argument);
+}
+
+TEST(Solver, RejectsRelaxationRoundedToHalfOnEitherGridMode)
+{
+    Settings s;
+    s.size.x = 20;
+    for (bool refine : {false, true})
+    {
+        SCOPED_TRACE(refine);
+        s.refine = refine;
+        const auto d = prepare(s);
+        // At 70 m/s tau rounds to 0.5 on the base grid even though the fine tau is representable.
+        try
+        {
+            solve(d, 70);
+            FAIL() << "Expected the loss of molecular viscosity to be reported";
+        }
+        catch (const std::invalid_argument& error)
+        {
+            EXPECT_STREQ(error.what(), "InsufficientRelaxationPrecision");
+        }
+        EXPECT_EQ(solve(d, 0).velocity.size(), d.nodeCount());
+        std::stop_source stop;
+        EXPECT_NO_THROW(solve(d, 40, stop.get_token(), [&](int, auto*) { stop.request_stop(); }));
+        EXPECT_TRUE(stop.stop_requested());
+    }
 }
 
 TEST(Geometry, BinaryNozzleRetainsOpenChannel)
@@ -582,11 +661,12 @@ TEST(Refinement, TransfersLinearDensityAcrossAllFacesAndHalfSteps)
     auto coarse = linear(d);
     auto fine = linear(f);
     const auto previous = fine;
+    auto fullStep = previous;
     for (auto& value : coarse)
     {
         value[0] += .04f;
     }
-    coupling.fillGhosts(coarse, fine, previous);
+    coupling.advanceGhosts(coarse, fine, fullStep);
     for (int z = 0; z < f.nz; ++z)
     {
         for (int y = 0; y < f.ny; ++y)
@@ -597,6 +677,8 @@ TEST(Refinement, TransfersLinearDensityAcrossAllFacesAndHalfSteps)
                 const bool edge = !x || !y || !z || x == f.nx - 1 || y == f.ny - 1 || z == f.nz - 1;
                 ASSERT_NEAR(mass(fine[i]), mass(previous[i]) + (edge ? .02 : 0), 1e-6);
                 ASSERT_NEAR(momentum(fine[i]), momentum(previous[i]), 1e-6);
+                ASSERT_NEAR(mass(fullStep[i]), mass(previous[i]) + (edge ? .04 : 0), 1e-6);
+                ASSERT_NEAR(momentum(fullStep[i]), momentum(previous[i]), 1e-6);
             }
         }
     }
@@ -617,6 +699,44 @@ TEST(Refinement, TransfersLinearDensityAcrossAllFacesAndHalfSteps)
                 ASSERT_NEAR(momentum(coarse[i]), 0.02 * density(p), 1e-6);
             }
         }
+    }
+}
+
+TEST(Solver, WallStressRetainsMassMomentumAndSteadyResponse)
+{
+    lattice::Populations equilibrium{}, bulk{}, wall{}, accelerated{};
+    for (int q = 0; q < 19; ++q)
+    {
+        equilibrium[q] = 1.f / (q == 0 ? 3 : q <= 6 ? 18 : 36);
+    }
+    // Perturb normal and shear stresses while preserving unit mass and zero momentum.
+    auto in = equilibrium;
+    constexpr float d = 1.f / 512;
+    in[0] -= 3 * d;
+    in[1] += d;
+    in[2] += d;
+    in[7] += d / 2;
+    in[8] += d / 2;
+    constexpr float acceleration = 0.01f;
+    ASSERT_TRUE(lattice::collide(equilibrium, accelerated, 0.5f, acceleration));
+    ASSERT_TRUE(lattice::collide(in, bulk, 0.5f, acceleration));
+    lattice::WallStress history;
+    ASSERT_TRUE(lattice::collide(in, wall, 0.5f, acceleration, &history));
+    double momentum = 0;
+    for (int q = 0; q < 19; ++q)
+    {
+        EXPECT_NEAR(wall[q], 0.5 * (bulk[q] + accelerated[q]), 1e-7);
+        momentum += wall[q] * lattice::directions[q].x;
+    }
+    EXPECT_NEAR(std::accumulate(wall.begin(), wall.end(), 0.0), 1, 1e-6);
+    EXPECT_NEAR(momentum, acceleration, 1e-7);
+    for (int i = 0; i < 20; ++i)
+    {
+        ASSERT_TRUE(lattice::collide(in, wall, 0.5f, acceleration, &history));
+    }
+    for (int q = 0; q < 19; ++q)
+    {
+        EXPECT_NEAR(wall[q], bulk[q], 1e-7);
     }
 }
 
@@ -690,6 +810,7 @@ TEST(Solver, CancellationDoesNotPublishPartialResult)
     EXPECT_TRUE(stop.stop_requested());
     EXPECT_TRUE(result.velocity.empty());
     EXPECT_TRUE(result.pressure.empty());
+    EXPECT_THROW(static_cast<void>(result.pressureRange(d)), std::invalid_argument);
     EXPECT_TRUE(result.forceHistory.empty());
     EXPECT_FALSE(result.liftCoefficient);
     EXPECT_FALSE(result.sideCoefficient);
@@ -717,6 +838,7 @@ TEST(Solver, ForceHistoryCoversStartupAndReproducesReportedLoads)
         ASSERT_GT(averaged, 0);
         ASSERT_EQ(r.forceHistory.size(), count);
         Vec3 sum;
+        double halves[2]{};
         double squaredDeviation = 0;
         bool startupDrag = false;
         bool distinctSubsteps = false;
@@ -734,6 +856,7 @@ TEST(Solver, ForceHistoryCoversStartupAndReproducesReportedLoads)
             if (sample.inAverage)
             {
                 sum = sum + Vec3{sample.drag, sample.sideForce, sample.lift};
+                halves[i >= count - averaged / 2] += sample.drag;
                 const double deviation = sample.drag - r.drag;
                 squaredDeviation += deviation * deviation;
             }
@@ -748,6 +871,10 @@ TEST(Solver, ForceHistoryCoversStartupAndReproducesReportedLoads)
         EXPECT_NEAR(sum.y / averaged, r.sideForce, 1e-10);
         EXPECT_NEAR(sum.z / averaged, r.lift, 1e-10);
         EXPECT_NEAR(std::sqrt(squaredDeviation / averaged), r.fluctuation, 1e-10);
+        const auto drift = r.dragDrift();
+        ASSERT_TRUE(drift);
+        EXPECT_NEAR(drift->firstMean, halves[0] / (averaged / 2), 1e-10);
+        EXPECT_NEAR(drift->secondMean, halves[1] / (averaged / 2), 1e-10);
     }
 }
 
@@ -778,6 +905,56 @@ TEST(Solver, UniformFlowHasNoDragOrVorticity)
     const auto lines = trace(d, result.velocity, 10);
     ASSERT_FALSE(lines.empty());
     EXPECT_NEAR(lines.front().back().vorticity, 0, 0.001);
+}
+
+TEST(Solver, DragOscillationWarningSeparatesAlternationFromDrift)
+{
+    EXPECT_FALSE(Result{}.dragOscillationWarning());
+    const auto warns = [](std::array<double, 8> drag) {
+        Result r;
+        r.drag = std::accumulate(drag.begin(), drag.end(), 0.0) / drag.size();
+        r.forceHistory.push_back({0, 1000, 0, 0, false}); // Ignore the startup transient.
+        double variance = 0;
+        for (double value : drag)
+        {
+            r.forceHistory.push_back({double(r.forceHistory.size()), value, 0, 0, true});
+            variance += (value - r.drag) * (value - r.drag);
+        }
+        r.fluctuation = std::sqrt(variance / drag.size());
+        return r.dragOscillationWarning();
+    };
+    EXPECT_TRUE(warns({8, 12, 8, 12, 12, 8, 12, 8}));  // Phase reversal cancels the parity means.
+    EXPECT_TRUE(warns({5, 10, 7, 12, 9, 14, 11, 16})); // Alternation on a rising baseline.
+    EXPECT_FALSE(warns({3, 5, 7, 9, 11, 13, 15, 17}));
+    EXPECT_FALSE(warns({99, 101, 99, 101, 99, 101, 99, 101}));
+}
+
+TEST(Solver, DragDriftSeparatesMeanShiftFromNoiseAndStartup)
+{
+    const auto measure = [](std::initializer_list<double> values) {
+        Result r;
+        r.forceHistory.push_back({0, 1000, 0, 0, false});
+        r.drag = std::accumulate(values.begin(), values.end(), 0.0) / values.size();
+        double variance = 0;
+        for (double value : values)
+        {
+            r.forceHistory.push_back({double(r.forceHistory.size()), value, 0, 0, true});
+            variance += (value - r.drag) * (value - r.drag);
+        }
+        r.fluctuation = std::sqrt(variance / values.size());
+        return r.dragDrift();
+    };
+    EXPECT_FALSE(measure({1, 2, 3}));
+    const auto rising = measure({3, 5, 7, 9, 11, 13, 15, 17});
+    ASSERT_TRUE(rising);
+    EXPECT_DOUBLE_EQ(rising->firstMean, 6);
+    EXPECT_DOUBLE_EQ(rising->secondMean, 14);
+    EXPECT_TRUE(rising->warning);
+    EXPECT_TRUE(measure({11, 11, 10, 9, 9}).value().warning);
+    EXPECT_TRUE(measure({-1, -1, 1, 1}).value().warning);
+    EXPECT_FALSE(measure({0, 0, 0, 0}).value().warning);
+    EXPECT_FALSE(measure({39, 39, 41, 41}).value().warning);
+    EXPECT_FALSE(measure({1, 19, 1, 19, 2, 20, 2, 20}).value().warning);
 }
 
 TEST(Refinement, PreservesFreeStreamAndHandlesCancellation)
@@ -831,6 +1008,16 @@ TEST(Refinement, SphereForceUsesFineStepAndWakeReachesCoarseGrid)
     const auto full = solve(prepare(s), s.speed);
     EXPECT_EQ(local.steps, coarse.steps);
     EXPECT_EQ(local.reynolds, full.reynolds);
+    // Both runs start at rest. Before information from the interface reaches the
+    // wall, every fine impulse must match the uniform grid, including during spin-up.
+    ASSERT_GE(local.forceHistory.size(), 4u);
+    ASSERT_GE(full.forceHistory.size(), 4u);
+    for (size_t i = 0; i < 4; ++i)
+    {
+        SCOPED_TRACE(i);
+        EXPECT_DOUBLE_EQ(local.forceHistory[i].time, full.forceHistory[i].time);
+        EXPECT_NEAR(local.forceHistory[i].drag, full.forceHistory[i].drag, 1e-8);
+    }
     EXPECT_DOUBLE_EQ(local.lift, 0);
     EXPECT_DOUBLE_EQ(local.sideForce, 0);
     EXPECT_NEAR(local.drag, full.drag, 0.12 * full.drag);
@@ -840,6 +1027,38 @@ TEST(Refinement, SphereForceUsesFineStepAndWakeReachesCoarseGrid)
     const int wake = d.index(f.x0 + f.width() + 1, d.ny / 2, d.nz / 2);
     EXPECT_LT(local.velocity[wake].x, 0.95 * s.speed);
     EXPECT_FALSE(trace(d, local.velocity, s.speed, local.pressure).empty());
+}
+
+TEST(Refinement, BoxDragDoesNotAlternateBetweenFineSteps)
+{
+    Settings s;
+    s.shape = Shape::Box;
+    s.size = {1, 0.5, 0.4};
+    s.speed = 12;
+    s.resolution = 10;
+    s.refine = true;
+    const auto r = solve(prepare(s), s.speed);
+    ASSERT_GT(r.drag, 0);
+    ASSERT_EQ(r.forceHistory.size(), 2u * r.steps);
+    double squaredJump = 0;
+    int pairs = 0;
+    for (size_t i = 0; i < r.forceHistory.size(); i += 2)
+    {
+        const auto& a = r.forceHistory[i];
+        const auto& b = r.forceHistory[i + 1];
+        ASSERT_EQ(a.inAverage, b.inAverage);
+        if (a.inAverage)
+        {
+            const double jump = b.drag - a.drag;
+            squaredJump += jump * jump;
+            ++pairs;
+        }
+    }
+    // A signed mean can miss alternating forces that reverse phase within the window.
+    ASSERT_GT(pairs, 0);
+    EXPECT_LT(std::sqrt(squaredJump / pairs), 0.1 * r.drag);
+    EXPECT_LT(r.fluctuation, 0.05 * r.drag);
+    EXPECT_FALSE(r.dragOscillationWarning());
 }
 
 TEST(Refinement, StreamlinesUseLocalValuesAndCannotCrossFineWalls)
@@ -1018,6 +1237,44 @@ TEST(Solver, EqualReynoldsNumberPreservesDragCoefficient)
     ASSERT_TRUE(cp && scaledCp);
     EXPECT_NEAR(*cp, *scaledCp, 1e-5);
     std::cout << "Rotated cube Cd = " << r.coefficient << "\n";
+}
+
+TEST(Visualization, PressureRangeExcludesSolidNodes)
+{
+    const auto d = prepare({});
+    Result result;
+    result.pressure.assign(d.nodeCount(), 3);
+    result.pressure.back() = 7;
+    const auto solid = std::find(d.solid.begin(), d.solid.end(), 1);
+    ASSERT_NE(solid, d.solid.end());
+    result.pressure[solid - d.solid.begin()] = 0;
+
+    EXPECT_EQ(result.pressureRange(d), std::make_pair(3.0, 7.0));
+}
+
+TEST(Refinement, PressureRangeUsesOnlyActiveFluidNodes)
+{
+    Settings s;
+    s.refine = true;
+    const auto d = prepare(s);
+    ASSERT_TRUE(d.fine);
+    const auto& f = *d.fine;
+    const auto offset = d.solid.size();
+    Result result;
+    result.pressure.assign(d.nodeCount(), 0);
+    result.pressure[d.index(f.x0 - 1, f.y0, f.z0)] = -3;
+    result.pressure[offset + f.index(1, 1, 1)] = 7;
+
+    // Larger extrema in the covered parent, ghost layer and solid must be ignored.
+    result.pressure[d.index(f.x0, f.y0, f.z0)] = -30;
+    result.pressure[offset + f.index(0, 1, 1)] = 70;
+    const auto solid = std::find(f.solid.begin(), f.solid.end(), 1);
+    ASSERT_NE(solid, f.solid.end());
+    result.pressure[offset + (solid - f.solid.begin())] = -50;
+    EXPECT_EQ(result.pressureRange(d), std::make_pair(-3.0, 7.0));
+
+    result.pressure.resize(offset);
+    EXPECT_THROW(static_cast<void>(result.pressureRange(d)), std::invalid_argument);
 }
 
 TEST(Visualization, PressureInterpolationExcludesSolidNodes)

@@ -17,6 +17,13 @@ class FlowView : public QQuickVTKItem
     Q_PROPERTY(QVariantMap result READ result NOTIFY statusChanged)
     Q_PROPERTY(bool hasLines READ hasLines NOTIFY statusChanged)
 
+    Q_PROPERTY(bool linesVisible MEMBER linesVisible_ NOTIFY displayChanged)
+    Q_PROPERTY(LineColor lineColor MEMBER lineColor_ NOTIFY displayChanged)
+    Q_PROPERTY(bool gridVisible MEMBER gridVisible_ NOTIFY displayChanged)
+    Q_PROPERTY(bool animationEnabled MEMBER animationEnabled_ NOTIFY displayChanged)
+    Q_PROPERTY(bool forcesVisible MEMBER forcesVisible_ NOTIFY displayChanged)
+    Q_PROPERTY(bool resultantVisible MEMBER resultantVisible_ NOTIFY displayChanged)
+
   public:
     enum LineColor
     {
@@ -27,40 +34,56 @@ class FlowView : public QQuickVTKItem
     };
     Q_ENUM(LineColor)
 
+    enum GridMode
+    {
+        UniformGrid,
+        LocalRefinement
+    };
+    Q_ENUM(GridMode)
+
     explicit FlowView(QQuickItem* parent = nullptr);
     ~FlowView() override;
 
-    bool running() const { return running_; }
-    int progress() const { return progress_; }
+    bool running() const noexcept { return running_; }
+    int progress() const noexcept { return progress_; }
     QString error() const { return error_; }
-    bool stlResolutionWarning() const { return stlResolutionWarning_; }
+    bool stlResolutionWarning() const noexcept { return stlResolutionWarning_; }
     QVariantMap result() const { return result_; }
-    bool hasLines() const { return snapshot_.hasLines(); }
+    bool hasLines() const noexcept { return snapshot_.hasLines(); }
 
+    // Replaces the active run. Dimensions are in mm, speed in m/s and angles in degrees.
     Q_INVOKABLE void simulate(int shape, const QUrl& file, double xMm, double yMm, double zMm, double speed,
-                              double azimuth, double elevation, int resolution, bool refine = false);
+                              double azimuth, double elevation, int resolution, GridMode mode = UniformGrid);
     Q_INVOKABLE void cancel();
-    Q_INVOKABLE bool saveForceHistory(const QUrl& file) const;
-    Q_INVOKABLE void setDisplay(bool lines, LineColor color, bool grid, bool animated = true,
-                                bool forces = true, bool resultant = false);
+    // On-demand snapshot of the completed run in seconds and newtons. Empty without samples.
+    [[nodiscard]] Q_INVOKABLE QVariantMap forceSeries() const;
+    [[nodiscard]] Q_INVOKABLE bool saveForceHistory(const QUrl& file) const;
     Q_INVOKABLE void advanceFlow(double seconds);
     Q_INVOKABLE void camera(int view);
 
   signals:
     void statusChanged();
+    void displayChanged();
 
   protected:
     bool event(QEvent* event) override;
     vtkUserData initializeVTK(vtkRenderWindow* window) override;
 
   private:
+    [[nodiscard]] Display displayOptions() const noexcept;
     void present(Snapshot snapshot);
+    void clearRun();
     void calculate(const flow::Settings& settings, std::stop_token stop);
 
     QThreadPool pool_;
     std::stop_source cancellation_;
     Snapshot snapshot_;
-    Display display_;
+    bool linesVisible_ = true;
+    LineColor lineColor_ = Vorticity;
+    bool gridVisible_ = true;
+    bool animationEnabled_ = true;
+    bool forcesVisible_ = true;
+    bool resultantVisible_ = false;
     double flowPhase_ = 0;
     double playbackRate_ = 0;
     bool running_ = false;

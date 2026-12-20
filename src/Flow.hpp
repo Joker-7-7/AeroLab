@@ -7,6 +7,7 @@
 #include <optional>
 #include <stop_token>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace flow
@@ -98,7 +99,8 @@ struct Domain : Grid
     double area = 0;   // projected area normal to the flow in m^2
     std::shared_ptr<const Surface> surface;
     std::optional<RefinedGrid> fine;
-    bool stlResolutionWarning = false; // single-layer shell or surface patch without a nearby wall
+    bool stlResolutionWarning = false;  // thin, disconnected or locally unresolved shell
+    std::optional<double> thinBoxCells; // shortest box dimension in wall cells when thinner than two cells
 
     std::size_t nodeCount() const { return solid.size() + (fine ? fine->solid.size() : 0); }
     void validate() const;
@@ -123,6 +125,12 @@ struct ForceSample
     bool inAverage;   // Included in the reported means and drag fluctuation
 };
 
+struct DragDrift
+{
+    double firstMean, secondMean; // N, over the two halves of the averaging window
+    bool warning;
+};
+
 struct Result
 {
     double drag = 0;        // N, along incoming velocity
@@ -143,6 +151,16 @@ struct Result
     std::optional<double> liftToDrag; // ratio of mean forces, undefined at zero drag
     // One sample per wall step, including both substeps when the grid is refined.
     std::vector<ForceSample> forceHistory;
+
+    // Check for large step-to-step oscillations using only the averaging window.
+    bool dragOscillationWarning() const;
+
+    // Requires at least two samples per half. Excludes startup and any unmatched middle sample.
+    [[nodiscard]] std::optional<DragDrift> dragDrift() const;
+
+    // Minimum and maximum gauge pressure (Pa) over active fluid nodes of the solved domain.
+    // Excludes covered parents and fine ghost nodes. Requires a complete pressure field.
+    [[nodiscard]] std::pair<double, double> pressureRange(const Domain& domain) const;
 
     // Applies to both grid nodes and interpolated gauge pressures on streamlines.
     std::optional<double> pressureCoefficient(double gaugePressure) const

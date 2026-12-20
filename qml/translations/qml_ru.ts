@@ -64,12 +64,20 @@
         <translation>Объект не попал в сетку. Увеличьте разрешение или толщину.</translation>
     </message>
     <message>
+        <source>The grid splits the box into separate pieces. Use a finer grid or increase the thickness.</source>
+        <translation>На расчётной сетке брусок распался на отдельные части. Увеличьте разрешение сетки или толщину бруска.</translation>
+    </message>
+    <message>
         <source>The grid misses an entire STL surface. Increase the resolution, enable local refinement or check the wall thickness and gaps.</source>
         <translation>Целая поверхность STL не попала в расчётную сетку. Увеличьте разрешение, включите локальное сгущение или проверьте толщину стенок и ширину зазоров.</translation>
     </message>
     <message>
         <source>Set the speed to zero or between 0.1 and 70 m/s.</source>
         <translation>Допустима скорость 0 или от 0,1 до 70 м/с.</translation>
+    </message>
+    <message>
+        <source>At this Reynolds number the base grid loses viscosity to rounding. Increase the base resolution or reduce the speed or model size.</source>
+        <translation>При таком числе Рейнольдса из-за округления теряется вклад молекулярной вязкости на базовой сетке. Повысьте её разрешение или уменьшите скорость либо размер модели.</translation>
     </message>
     <message>
         <source>The simulation became unstable. Change the grid resolution or speed.</source>
@@ -82,6 +90,41 @@
     <message>
         <source>Invalid flow speed.</source>
         <translation>Недопустимая скорость потока.</translation>
+    </message>
+</context>
+<context>
+    <name>ForceChart</name>
+    <message>
+        <source>N</source>
+        <translation>Н</translation>
+    </message>
+    <message>
+        <source>Drag</source>
+        <translation>Сопротивление</translation>
+    </message>
+    <message>
+        <source>Lift</source>
+        <translation>Подъёмная сила</translation>
+    </message>
+    <message>
+        <source>Side force</source>
+        <translation>Боковая сила</translation>
+    </message>
+    <message>
+        <source>t = %1 s</source>
+        <translation>t = %1 с</translation>
+    </message>
+    <message>
+        <source>Averaging window</source>
+        <translation>Окно усреднения</translation>
+    </message>
+    <message>
+        <source>Force, N</source>
+        <translation>Сила, Н</translation>
+    </message>
+    <message>
+        <source>Time, s</source>
+        <translation>Время, с</translation>
     </message>
 </context>
 <context>
@@ -287,6 +330,18 @@
         <translation>Сетка может пропускать тонкие детали или каналы. Увеличьте разрешение или включите локальное сгущение.</translation>
     </message>
     <message>
+        <source>The box is only %1 cells thick. Check a finer grid.</source>
+        <translation>Толщина бруска всего %1 ячейки. Проверьте результат на более мелкой сетке.</translation>
+    </message>
+    <message>
+        <source>Mean drag shifted from %1 to %2 N across the averaging window. Check the force history.</source>
+        <translation>Среднее сопротивление за две половины окна усреднения изменилось с %1 до %2 Н. Проверьте историю сил.</translation>
+    </message>
+    <message>
+        <source>Drag changes sharply between steps. Numerical oscillations may inflate σ. Compare grid resolutions.</source>
+        <translation>Сопротивление резко меняется от шага к шагу. Численные колебания могут завышать σ. Сравните результаты на разных сетках.</translation>
+    </message>
+    <message>
         <source>Static pressure  p − p∞   %1 Pa</source>
         <translation>Статическое давление  p − p∞   %1 Па</translation>
     </message>
@@ -381,6 +436,22 @@
     <message>
         <source>Steps %1   ·   Drag σ %2 N</source>
         <translation>Число шагов %1   ·   σ силы %2 Н</translation>
+    </message>
+    <message>
+        <source>Full run</source>
+        <translation>Весь расчёт</translation>
+    </message>
+    <message>
+        <source>Averaging window</source>
+        <translation>Окно усреднения</translation>
+    </message>
+    <message>
+        <source>Mean drag  ·  first half %1 N  →  second half %2 N</source>
+        <translation>Среднее сопротивление  ·  первая половина %1 Н  →  вторая половина %2 Н</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>Закрыть</translation>
     </message>
     <message>
         <source>How the simulation works</source>

@@ -13,6 +13,11 @@
 FlowView::FlowView(QQuickItem* parent) : QQuickVTKItem(parent)
 {
     pool_.setMaxThreadCount(1);
+    connect(this, &FlowView::displayChanged, this, [this] {
+        dispatch_async([options = displayOptions()](vtkRenderWindow*, vtkUserData data) {
+            Scene::SafeDownCast(data)->setDisplay(options);
+        });
+    });
 }
 
 FlowView::~FlowView()
@@ -38,7 +43,7 @@ QQuickVTKItem::vtkUserData FlowView::initializeVTK(vtkRenderWindow* window)
 {
     vtkNew<Scene> scene;
     scene->initialize(window);
-    scene->show(snapshot_, display_);
+    scene->show(snapshot_, displayOptions());
     scene->setFlowPhase(flowPhase_);
     scene->camera(cameraView_, width() / std::max(1.0, height()));
     return scene;
@@ -53,20 +58,23 @@ void FlowView::camera(int view)
     });
 }
 
-void FlowView::setDisplay(bool lines, LineColor color, bool grid, bool animated, bool forces, bool resultant)
+Display FlowView::displayOptions() const noexcept
 {
-    display_ = {lines, color == Vorticity, grid, animated, forces, resultant};
-    if (color == Pressure)
+    Display options{.lines = linesVisible_,
+                    .vorticity = lineColor_ == Vorticity,
+                    .grid = gridVisible_,
+                    .animated = animationEnabled_,
+                    .forces = forcesVisible_,
+                    .resultant = resultantVisible_};
+    if (lineColor_ == Pressure)
     {
-        display_.pressure = Display::PressureScale::Range;
+        options.pressure = Display::PressureScale::Range;
     }
-    else if (color == PressureCoefficient)
+    else if (lineColor_ == PressureCoefficient)
     {
-        display_.pressure = Display::PressureScale::Dynamic;
+        options.pressure = Display::PressureScale::Dynamic;
     }
-    dispatch_async([options = display_](vtkRenderWindow*, vtkUserData data) {
-        Scene::SafeDownCast(data)->setDisplay(options);
-    });
+    return options;
 }
 
 void FlowView::advanceFlow(double seconds)
@@ -80,23 +88,54 @@ void FlowView::advanceFlow(double seconds)
 void FlowView::present(Snapshot snapshot)
 {
     snapshot_ = std::move(snapshot);
-    dispatch_async([state = snapshot_, options = display_](vtkRenderWindow*, vtkUserData data) {
+    dispatch_async([state = snapshot_, options = displayOptions()](vtkRenderWindow*, vtkUserData data) {
         Scene::SafeDownCast(data)->show(state, options);
     });
 }
 
-void FlowView::cancel()
+void FlowView::clearRun()
 {
     cancellation_.request_stop();
     pool_.clear();
-    running_ = false;
     progress_ = 0;
     result_.clear();
     forceHistory_.clear();
     error_.clear();
     stlResolutionWarning_ = false;
+}
+
+void FlowView::cancel()
+{
+    clearRun();
+    running_ = false;
     present({snapshot_.surface, {}, false});
     emit statusChanged();
+}
+
+QVariantMap FlowView::forceSeries() const
+{
+    if (forceHistory_.empty())
+    {
+        return {};
+    }
+    QVariantList time, drag, side, lift;
+    for (auto* values : {&time, &drag, &side, &lift})
+    {
+        values->reserve(forceHistory_.size());
+    }
+    int start = -1;
+    for (const auto& sample : forceHistory_)
+    {
+        if (sample.inAverage && start < 0)
+        {
+            start = static_cast<int>(time.size());
+        }
+        time.append(sample.time);
+        drag.append(sample.drag);
+        side.append(sample.sideForce);
+        lift.append(sample.lift);
+    }
+    return {{"time", time}, {"drag", drag}, {"side", side}, {"lift", lift}, {"averageStart", start}};
 }
 
 bool FlowView::saveForceHistory(const QUrl& file) const
@@ -125,30 +164,25 @@ bool FlowView::saveForceHistory(const QUrl& file) const
 }
 
 void FlowView::simulate(int shape, const QUrl& file, double xMm, double yMm, double zMm, double speed,
-                        double azimuth, double elevation, int resolution, bool refine)
+                        double azimuth, double elevation, int resolution, GridMode mode)
 {
-    cancellation_.request_stop();
-    pool_.clear();
+    const flow::Settings settings{.shape = static_cast<flow::Shape>(shape),
+                                  .stlPath = file.toLocalFile().toStdString(),
+                                  .size = {xMm / 1000, yMm / 1000, zMm / 1000},
+                                  .speed = speed,
+                                  .azimuth = azimuth,
+                                  .elevation = elevation,
+                                  .resolution = resolution,
+                                  .refine = mode == LocalRefinement};
+    clearRun();
     cancellation_ = std::stop_source{};
-    const flow::Settings settings{static_cast<flow::Shape>(shape),
-                                  file.toLocalFile().toStdString(),
-                                  {xMm / 1000, yMm / 1000, zMm / 1000},
-                                  speed,
-                                  azimuth,
-                                  elevation,
-                                  resolution,
-                                  refine};
     // Compress the inlet speed range for playback. Local speed ratios stay unchanged.
     playbackRate_ = std::sqrt(std::max(0.0, speed) / 12.0);
     running_ = true;
-    progress_ = 0;
-    result_.clear();
-    forceHistory_.clear();
-    error_.clear();
-    stlResolutionWarning_ = false;
     present({});
-    emit statusChanged();
+    // A status handler can synchronously replace this run with another one.
     pool_.start([this, settings, stop = cancellation_.get_token()] { calculate(settings, stop); });
+    emit statusChanged();
 }
 
 void FlowView::calculate(const flow::Settings& settings, std::stop_token stop)
@@ -200,30 +234,7 @@ void FlowView::calculate(const flow::Settings& settings, std::stop_token stop)
         {
             return;
         }
-        // Exclude solid placeholders, covered parents and fine ghost nodes from the colour range.
-        double pMin = r.pressure.front(), pMax = pMin;
-        const auto includePressure = [&](const flow::Grid& grid, size_t offset, int margin) {
-            for (int z = margin; z < grid.nz - margin; ++z)
-            {
-                for (int y = margin; y < grid.ny - margin; ++y)
-                {
-                    for (int x = margin; x < grid.nx - margin; ++x)
-                    {
-                        const int i = grid.index(x, y, z);
-                        if (!grid.solid[i] && !(offset == 0 && d.fine && d.fine->covers(x, y, z)))
-                        {
-                            pMin = std::min(pMin, r.pressure[offset + i]);
-                            pMax = std::max(pMax, r.pressure[offset + i]);
-                        }
-                    }
-                }
-            }
-        };
-        includePressure(d, 0, 0);
-        if (d.fine)
-        {
-            includePressure(*d.fine, d.solid.size(), 1);
-        }
+        const auto [pMin, pMax] = r.pressureRange(d);
         Snapshot state{d.surface,          makeLines(r.velocity, r.pressure),
                        settings.speed > 0, std::max(std::abs(pMin), std::abs(pMax)),
                        r.dynamicPressure,  {r.drag, r.sideForce, r.lift}};
@@ -238,9 +249,20 @@ void FlowView::calculate(const flow::Settings& settings, std::stop_token stop)
                            {"area", d.area},
                            {"re", r.reynolds},
                            {"rms", r.fluctuation},
+                           {"dragOscillationWarning", r.dragOscillationWarning()},
                            {"steps", r.steps},
                            {"forceSamples", static_cast<int>(r.forceHistory.size())},
                            {"cells", static_cast<int>(d.nodeCount())}};
+        if (d.thinBoxCells)
+        {
+            values.insert("thinBoxCells", *d.thinBoxCells);
+        }
+        if (const auto drift = r.dragDrift())
+        {
+            values.insert("firstDragMean", drift->firstMean);
+            values.insert("secondDragMean", drift->secondMean);
+            values.insert("dragDriftWarning", drift->warning);
+        }
         if (r.liftCoefficient && r.sideCoefficient)
         {
             values.insert("cl", *r.liftCoefficient);

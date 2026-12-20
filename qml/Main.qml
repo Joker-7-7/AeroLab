@@ -34,7 +34,6 @@ ApplicationWindow {
     property url stl
     property int quality: 0
     property int cameraMode: 0
-    property int lineColor: FlowView.Vorticity
     property bool initialized: false
     readonly property var names: [qsTr("Sphere"), qsTr("Cube"), qsTr("Box"), "STL"]
     readonly property var resolutions: [10, 14, 20]
@@ -67,7 +66,8 @@ ApplicationWindow {
     function run() {
         delay.stop()
         view.simulate(shape, stl, dimX.value, dimY.value, dimZ.value,
-                      speed.value, azimuth.value, elevation.value, resolutions[quality], refinement.checked)
+                      speed.value, azimuth.value, elevation.value, resolutions[quality],
+                      refinement.checked ? FlowView.LocalRefinement : FlowView.UniformGrid)
     }
     function change() {
         if (!initialized) return
@@ -78,10 +78,6 @@ ApplicationWindow {
         stl = file
         shape = 3
         run()
-    }
-    function display() {
-        view.setDisplay(lines.checked, lineColor, grid.checked, motion.checked,
-                        forces.checked, resultant.checked)
     }
 
     Component.onCompleted: {
@@ -124,6 +120,12 @@ ApplicationWindow {
         font.weight: Font.DemiBold
         font.letterSpacing: 1.4
     }
+    component SimulationWarning: Label {
+        width: Math.min(390, view.width - forceLegend.width - 86)
+        wrapMode: Text.Wrap
+        color: "#fac674"
+        font.pixelSize: 13
+    }
     component Action: Button {
         id: item
         property bool highlight: false
@@ -150,12 +152,9 @@ ApplicationWindow {
         required property int mode
         horizontalPadding: root.width < 1180 ? 5 : 12
         checkable: true
-        checked: root.lineColor === mode
+        checked: view.lineColor === mode
         highlight: checked
-        onClicked: {
-            root.lineColor = checked ? mode : FlowView.Uniform
-            root.display()
-        }
+        onClicked: view.lineColor = checked ? mode : FlowView.Uniform
     }
     component Toggle: AbstractButton {
         id: check
@@ -163,7 +162,6 @@ ApplicationWindow {
         checked: true
         hoverEnabled: true
         implicitHeight: 30
-        onClicked: root.display()
         contentItem: Row {
             spacing: root.width < 1060 ? 5 : 8
             Rectangle {
@@ -289,13 +287,32 @@ ApplicationWindow {
                     }
                 }
                 Label { text: "AeroLab"; color: "#f5f8fc"; font.pixelSize: 23; font.weight: Font.DemiBold }
-                Rectangle { Layout.leftMargin: 9; Layout.rightMargin: 9; width: 1; height: 23; color: "#334355" }
-                Label { text: qsTr("Wind tunnel"); color: "#a9bace"; font.pixelSize: 15 }
+                Rectangle {
+                    visible: subtitle.visible
+                    Layout.leftMargin: 9; Layout.rightMargin: 9; width: 1; height: 23; color: "#334355"
+                }
+                Label {
+                    id: subtitle
+                    visible: root.width >= 1120
+                    text: qsTr("Wind tunnel")
+                    color: "#a9bace"
+                    font.pixelSize: 15
+                }
                 Item { Layout.fillWidth: true }
                 Action {
-                    objectName: "saveForceHistory"
-                    text: qsTr("Force history") + " · CSV"
+                    id: historyButton
+                    objectName: "showForceHistory"
+                    text: qsTr("Force history")
                     enabled: root.ready && root.numbers.forceSamples > 0
+                    opacity: enabled ? 1 : 0.48
+                    onClicked: historyPlot.open()
+                    onEnabledChanged: if (!enabled) historyPlot.close()
+                }
+                Action {
+                    objectName: "saveForceHistory"
+                    text: "CSV"
+                    Accessible.name: qsTr("Save force history")
+                    enabled: historyButton.enabled
                     opacity: enabled ? 1 : 0.48
                     ToolTip.visible: hovered && enabled
                     ToolTip.delay: 500
@@ -574,7 +591,7 @@ ApplicationWindow {
                                 ToolTip.text: Accessible.name
                             }
                         }
-                        Toggle { id: grid; text: qsTr("Grid") }
+                        Toggle { id: grid; text: qsTr("Grid"); objectName: "gridToggle" }
                         Item { Layout.fillWidth: true }
                         RowLayout {
                             spacing: 5
@@ -609,9 +626,14 @@ ApplicationWindow {
                         anchors.fill: parent
                         objectName: "flowView"
                         focus: true
+                        linesVisible: lines.checked
+                        gridVisible: grid.checked
+                        animationEnabled: motion.checked
+                        forcesVisible: forces.checked
+                        resultantVisible: resultant.checked
                         FrameAnimation {
-                            running: view.hasLines && lines.checked && motion.checked && view.visible
-                                     && root.visible && root.visibility !== Window.Minimized
+                            running: view.hasLines && view.linesVisible && view.animationEnabled && view.visible
+                                     && root.visible && root.visibility !== Window.Minimized && !historyPlot.visible
                             onTriggered: view.advanceFlow(frameTime)
                         }
                     }
@@ -672,14 +694,28 @@ ApplicationWindow {
                             color: "#a1b6ce"
                             font.pixelSize: 13
                         }
-                        Label {
+                        SimulationWarning {
                             objectName: "stlResolutionWarning"
                             visible: view.stlResolutionWarning
-                            width: Math.min(390, view.width - forceLegend.width - 86)
-                            wrapMode: Text.Wrap
                             text: qsTr("The grid may miss thin features or channels. Try a finer grid or local refinement.")
-                            color: "#fac674"
-                            font.pixelSize: 13
+                        }
+                        SimulationWarning {
+                            objectName: "thinBoxWarning"
+                            visible: root.ready && root.numbers.thinBoxCells !== undefined
+                            text: qsTr("The box is only %1 cells thick. Check a finer grid.")
+                                .arg(root.format(root.numbers.thinBoxCells, 2))
+                        }
+                        SimulationWarning {
+                            objectName: "dragDriftWarning"
+                            visible: root.ready && root.numbers.dragDriftWarning === true
+                            text: qsTr("Mean drag shifted from %1 to %2 N across the averaging window. Check the force history.")
+                                .arg(root.format(root.numbers.firstDragMean, 3))
+                                .arg(root.format(root.numbers.secondDragMean, 3))
+                        }
+                        SimulationWarning {
+                            objectName: "dragOscillationWarning"
+                            visible: root.ready && root.numbers.dragOscillationWarning === true
+                            text: qsTr("Drag changes sharply between steps. Numerical oscillations may inflate σ. Compare grid resolutions.")
                         }
                         Label {
                             objectName: "pressureRange"
@@ -948,6 +984,66 @@ ApplicationWindow {
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+
+    Dialog {
+        id: historyPlot
+        anchors.centerIn: parent
+        modal: true
+        width: Math.min(920, root.width - 64)
+        height: Math.min(560, root.height - 64)
+        padding: 24
+        background: Rectangle { radius: 13; color: "#182535"; border.color: "#3f5166" }
+        contentItem: ColumnLayout {
+            spacing: 16
+            RowLayout {
+                Layout.fillWidth: true
+                Label {
+                    text: qsTr("Force history")
+                    font.pixelSize: 21
+                    font.weight: Font.DemiBold
+                    color: "#edf6ff"
+                }
+                Item { Layout.fillWidth: true }
+                Action {
+                    objectName: "fullRun"
+                    text: qsTr("Full run")
+                    highlight: !chart.averageOnly
+                    onClicked: chart.averageOnly = false
+                }
+                Action {
+                    objectName: "averagingWindow"
+                    text: qsTr("Averaging window")
+                    highlight: chart.averageOnly
+                    onClicked: chart.averageOnly = true
+                }
+            }
+            ForceChart {
+                id: chart
+                objectName: "forceChart"
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                numberLocale: root.locale
+                series: historyPlot.visible && historyButton.enabled ? view.forceSeries() : null
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Label {
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    color: root.numbers.dragDriftWarning ? "#fac674" : "#b9cbdf"
+                    text: qsTr("Mean drag  ·  first half %1 N  →  second half %2 N")
+                        .arg(root.format(root.numbers.firstDragMean, 3))
+                        .arg(root.format(root.numbers.secondDragMean, 3))
+                }
+                Action {
+                    objectName: "closeForceChart"
+                    text: qsTr("Close")
+                    filled: true
+                    onClicked: historyPlot.close()
                 }
             }
         }

@@ -10,6 +10,7 @@
 #include <QQuickStyle>
 #include <QQuickWindow>
 #include <QSettings>
+#include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
 #include <vtkActorCollection.h>
@@ -63,6 +64,17 @@ void checkForceHistory(FlowView* view, const QUrl& file, int ratio)
     const auto result = view->result();
     const int steps = result.value("steps").toInt();
     ASSERT_EQ(result.value("forceSamples").toInt(), ratio * steps);
+    const auto series = view->forceSeries();
+    const auto timeAxis = series.value("time").toList();
+    const auto drag = series.value("drag").toList();
+    const auto side = series.value("side").toList();
+    const auto lift = series.value("lift").toList();
+    ASSERT_EQ(timeAxis.size(), ratio * steps);
+    ASSERT_EQ(drag.size(), timeAxis.size());
+    ASSERT_EQ(side.size(), timeAxis.size());
+    ASSERT_EQ(lift.size(), timeAxis.size());
+    ASSERT_TRUE(series.contains("averageStart"));
+    const int start = series.value("averageStart").toInt();
     ASSERT_TRUE(view->saveForceHistory(file));
     QFile csv(file.toLocalFile());
     ASSERT_TRUE(csv.open(QIODevice::ReadOnly));
@@ -74,6 +86,12 @@ void checkForceHistory(FlowView* view, const QUrl& file, int ratio)
     {
         const auto fields = csv.readLine().trimmed().split(',');
         ASSERT_EQ(fields.size(), 6);
+        ASSERT_LT(rows, timeAxis.size());
+        EXPECT_DOUBLE_EQ(timeAxis[rows].toDouble(), fields[1].toDouble());
+        EXPECT_DOUBLE_EQ(drag[rows].toDouble(), fields[2].toDouble());
+        EXPECT_DOUBLE_EQ(side[rows].toDouble(), fields[3].toDouble());
+        EXPECT_DOUBLE_EQ(lift[rows].toDouble(), fields[4].toDouble());
+        EXPECT_EQ(rows >= start, fields[5] == "1");
         ++rows;
         ASSERT_EQ(fields[0].toInt(), rows);
         const double time = fields[1].toDouble();
@@ -93,6 +111,9 @@ void checkForceHistory(FlowView* view, const QUrl& file, int ratio)
     ASSERT_GT(averaged, 0);
     EXPECT_EQ(averaged, ratio * 2 * (steps / 6));
     EXPECT_NEAR(sum.x / averaged, result.value("force").toDouble(), 1e-10);
+    const double first = result.value("firstDragMean").toDouble();
+    const double second = result.value("secondDragMean").toDouble();
+    EXPECT_NEAR((first + second) / 2, sum.x / averaged, 1e-10);
     EXPECT_NEAR(sum.y / averaged, result.value("sideForce").toDouble(), 1e-10);
     EXPECT_NEAR(sum.z / averaged, result.value("lift").toDouble(), 1e-10);
 }
@@ -110,6 +131,16 @@ QImage modelImage(QQuickWindow* window, FlowView* view)
 
 void checkMotion(QQuickWindow* window, FlowView* view, bool expected)
 {
+    // QML deliberately pauses animation while the test window is minimized.
+    if (window->visibility() == QWindow::Minimized)
+    {
+        window->showNormal();
+    }
+    ASSERT_TRUE(QTest::qWaitForWindowExposed(window, 5000));
+    QSignalSpy rendered(window, &QQuickWindow::frameSwapped);
+    window->update();
+    ASSERT_TRUE(rendered.wait(5000));
+
     const auto frame = [=] {
         const auto image = window->grabWindow();
         const auto viewport = view->mapRectToScene(view->boundingRect());
@@ -121,21 +152,33 @@ void checkMotion(QQuickWindow* window, FlowView* view, bool expected)
     };
 
     // Allow a queued frame to finish, then require two consecutive matching observations.
-    auto previous = frame();
-    ASSERT_FALSE(previous.isNull());
+    QImage first;
+    auto second = frame();
+    ASSERT_FALSE(second.isNull());
     int matches = 0;
     const auto observed = [&] {
         QTest::qWait(150);
-        const auto current = frame();
-        const bool valid = !current.isNull() && !previous.isNull();
-        const bool changed = current != previous;
+        first = second;
+        second = frame();
+        const bool valid = !first.isNull() && !second.isNull();
+        const bool changed = first != second;
         matches = valid && changed == expected ? matches + 1 : 0;
-        previous = current;
-        return matches == 2;
+        return matches >= 2;
     };
-    EXPECT_TRUE(QTest::qWaitFor(observed, 3000))
-        << "Expected motion " << expected << ", window visibility " << window->visibility()
-        << ", shape " << window->property("modelName").toString().toStdString();
+    const bool matched = QTest::qWaitFor(observed, 3000);
+    if (!matched)
+    {
+        const QString folder = qEnvironmentVariable("AEROLAB_SCREENSHOTS");
+        if (!folder.isEmpty())
+        {
+            first.save(folder + "/motion-first.png");
+            second.save(folder + "/motion-second.png");
+        }
+    }
+    EXPECT_TRUE(matched) << "Expected motion " << expected << ", window visibility " << window->visibility()
+                         << ", shape " << window->property("modelName").toString().toStdString()
+                         << ", has lines " << view->hasLines() << ", lines visible "
+                         << view->property("linesVisible").toBool();
 }
 } // namespace
 
@@ -223,13 +266,19 @@ TEST(Viewer, Language)
         const auto result = view->result();
         auto* range = findItem(window->contentItem(), "pressureRange");
         auto* cpRange = findItem(window->contentItem(), "cpRange");
+        auto* oscillations = findItem(window->contentItem(), "dragOscillationWarning");
+        ASSERT_NE(oscillations, nullptr);
+        ASSERT_TRUE(result.contains("dragOscillationWarning"));
+        EXPECT_FALSE(result.value("dragOscillationWarning").toBool());
+        EXPECT_FALSE(oscillations->isVisible());
+        EXPECT_TRUE(oscillations->property("text").toString().startsWith("Drag changes sharply"));
         auto* area = findItem(window->contentItem(), "referenceArea");
         auto* lift = findItem(window->contentItem(), "liftMetric");
         auto* vectors = findItem(window->contentItem(), "forcesToggle");
         auto* refinement = findItem(window->contentItem(), "refinementToggle");
-        auto* history = findItem(window->contentItem(), "saveForceHistory");
+        auto* history = findItem(window->contentItem(), "showForceHistory");
         ASSERT_TRUE(range && cpRange && area && lift && vectors && refinement && history);
-        EXPECT_EQ(history->property("text").toString(), "Force history · CSV");
+        EXPECT_EQ(history->property("text").toString(), "Force history");
         EXPECT_EQ(refinement->property("text").toString(), "Local refinement ×2");
         EXPECT_EQ(vectors->property("text").toString(), "Forces");
         EXPECT_EQ(lift->property("title").toString(), "Lift");
@@ -243,11 +292,12 @@ TEST(Viewer, Language)
         EXPECT_EQ(lift->property("title").toString(), "Подъёмная сила");
         EXPECT_EQ(vectors->property("text").toString(), "Силы");
         EXPECT_EQ(refinement->property("text").toString(), "Локальное сгущение ×2");
-        EXPECT_EQ(history->property("text").toString(), "История сил · CSV");
+        EXPECT_EQ(history->property("text").toString(), "История сил");
         EXPECT_EQ(area->property("text").toString(), "0,25");
         EXPECT_DOUBLE_EQ(area->property("value").toDouble(), 0.25);
         EXPECT_TRUE(range->property("text").toString().startsWith("Статическое давление"));
         EXPECT_TRUE(cpRange->property("text").toString().startsWith("Коэффициент давления"));
+        EXPECT_TRUE(oscillations->property("text").toString().startsWith("Сопротивление резко"));
         EXPECT_EQ(input->property("text").toString(), "12,5");
         EXPECT_EQ(view->result(), result);
         click(window, english);
@@ -273,6 +323,29 @@ TEST(Viewer, Language)
         click(window, english);
         EXPECT_EQ(failure->property("text").toString(), "Select an STL file.");
 
+        view->simulate(2, {}, 1000, 500, 10, 12, 0, 11, 10);
+        ASSERT_TRUE(QTest::qWaitFor([&] { return !view->running(); }, 5000));
+        EXPECT_EQ(view->error(), "DisconnectedBox");
+        EXPECT_TRUE(failure->property("text").toString().startsWith("The grid splits"));
+        EXPECT_FALSE(history->isEnabled());
+        EXPECT_TRUE(view->forceSeries().isEmpty());
+        click(window, russian);
+        EXPECT_TRUE(failure->property("text").toString().startsWith("На расчётной сетке"));
+
+        view->simulate(0, {}, 20000, 0, 0, 70, 0, 0, 10, FlowView::LocalRefinement);
+        ASSERT_TRUE(QTest::qWaitFor([&] { return !view->running(); }, 5000));
+        EXPECT_EQ(view->error(), "InsufficientRelaxationPrecision");
+        EXPECT_TRUE(failure->property("text").toString().startsWith("При таком числе Рейнольдса"));
+        click(window, english);
+        EXPECT_TRUE(failure->property("text").toString().startsWith("At this Reynolds number"));
+
+        auto* thin = findItem(window->contentItem(), "thinBoxWarning");
+        ASSERT_NE(thin, nullptr);
+        view->simulate(2, {}, 1000, 500, 150, 0, 0, 0, 10);
+        ASSERT_TRUE(QTest::qWaitFor([&] { return !view->running(); }, 5000));
+        EXPECT_TRUE(thin->isVisible());
+        EXPECT_TRUE(thin->property("text").toString().contains("1.50"));
+
         const fixtures::StlFile file;
         const auto url = QUrl::fromLocalFile(QFileInfo(QString::fromStdString(file.path)).absoluteFilePath());
         auto* warning = findItem(window->contentItem(), "stlResolutionWarning");
@@ -281,6 +354,7 @@ TEST(Viewer, Language)
         view->simulate(3, url, 1000, 0, 0, 0, 0, 0, 10);
         ASSERT_TRUE(QTest::qWaitFor([&] { return !view->running(); }, 5000));
         EXPECT_EQ(view->progress(), 100);
+        EXPECT_FALSE(thin->isVisible());
         EXPECT_TRUE(warning->isVisible());
         EXPECT_TRUE(warning->property("text").toString().startsWith("The grid may miss"));
         click(window, russian);
@@ -334,6 +408,10 @@ TEST(Viewer, Window)
 
     auto* history = findItem(window->contentItem(), "saveForceHistory");
     ASSERT_TRUE(history && history->isEnabled());
+    auto* showHistory = findItem(window->contentItem(), "showForceHistory");
+    ASSERT_TRUE(showHistory && showHistory->isEnabled());
+    EXPECT_TRUE(view->result().contains("dragDriftWarning"));
+    EXPECT_FALSE(view->result().value("dragDriftWarning").toBool());
     QTemporaryDir directory;
     ASSERT_TRUE(directory.isValid());
     const auto csv = QUrl::fromLocalFile(directory.filePath("силы.csv"));
@@ -344,6 +422,7 @@ TEST(Viewer, Window)
     auto* run = findItem(window->contentItem(), "runButton");
     auto* lines = findItem(window->contentItem(), "linesToggle");
     auto* motion = findItem(window->contentItem(), "motionToggle");
+    auto* grid = findItem(window->contentItem(), "gridToggle");
     auto* spin = findItem(window->contentItem(), "spinToggle");
     auto* pressure = findItem(window->contentItem(), "pressureToggle");
     auto* cp = findItem(window->contentItem(), "cpToggle");
@@ -356,29 +435,49 @@ TEST(Viewer, Window)
     EXPECT_FALSE(totalRow->isVisible());
     auto* cpRange = findItem(window->contentItem(), "cpRange");
     auto* legend = findItem(window->contentItem(), "legendTitle");
-    ASSERT_TRUE(box && run && lines && motion && spin && pressure && cp && cpRange && legend);
+    ASSERT_TRUE(box && run && lines && motion && grid && spin && pressure && cp && cpRange && legend);
     ASSERT_TRUE(view->hasLines());
+    const auto result = view->result();
+    QSignalSpy statusChanges(view, &FlowView::statusChanged);
+    QSignalSpy displayChanges(view, &FlowView::displayChanged);
+    EXPECT_EQ(view->property("lineColor").toInt(), FlowView::Vorticity);
+    EXPECT_TRUE(view->property("gridVisible").toBool());
+    // A binding must follow a programmatic change as well as a button click.
+    ASSERT_TRUE(grid->setProperty("checked", false));
+    EXPECT_FALSE(view->property("gridVisible").toBool());
+    EXPECT_TRUE(view->property("linesVisible").toBool());
+    EXPECT_TRUE(view->property("animationEnabled").toBool());
+    EXPECT_EQ(displayChanges.count(), 1);
+    ASSERT_TRUE(view->setProperty("lineColor", QVariant::fromValue(FlowView::Vorticity)));
+    EXPECT_EQ(displayChanges.count(), 1);
+    click(window, grid);
+    EXPECT_TRUE(view->property("gridVisible").toBool());
+    EXPECT_EQ(displayChanges.count(), 2);
     checkMotion(window, view, true);
     click(window, motion);
     ASSERT_FALSE(motion->property("checked").toBool());
+    EXPECT_FALSE(view->property("animationEnabled").toBool());
     checkMotion(window, view, false);
-    const auto result = view->result();
     EXPECT_EQ(result.value("resultant"), result.value("force"));
     click(window, total);
+    EXPECT_TRUE(view->property("resultantVisible").toBool());
     saveScreenshot(window, "sphere-total");
     const auto summedSphere = modelImage(window, view);
     click(window, vectors);
+    EXPECT_FALSE(view->property("forcesVisible").toBool());
     EXPECT_EQ(modelImage(window, view), summedSphere);
     click(window, vectors);
     click(window, total);
     EXPECT_NEAR(result.value("cpMin").toDouble(), result.value("pressureMin").toDouble() / 88.2, 1e-10);
     EXPECT_NEAR(result.value("cpMax").toDouble(), result.value("pressureMax").toDouble() / 88.2, 1e-10);
     click(window, pressure);
+    EXPECT_EQ(view->property("lineColor").toInt(), FlowView::Pressure);
     EXPECT_TRUE(pressure->property("checked").toBool());
     EXPECT_FALSE(spin->property("checked").toBool());
     EXPECT_EQ(view->result(), result);
     saveScreenshot(window, "pressure");
     click(window, cp);
+    EXPECT_EQ(view->property("lineColor").toInt(), FlowView::PressureCoefficient);
     EXPECT_TRUE(cp->property("checked").toBool());
     EXPECT_FALSE(pressure->property("checked").toBool());
     EXPECT_TRUE(legend->property("text").toString().contains("Cₚ"));
@@ -394,9 +493,12 @@ TEST(Viewer, Window)
     EXPECT_FALSE(pressure->property("checked").toBool());
     click(window, spin);
     EXPECT_FALSE(spin->property("checked").toBool());
+    EXPECT_EQ(view->property("lineColor").toInt(), FlowView::Uniform);
     checkMotion(window, view, true);
     click(window, spin);
     EXPECT_EQ(view->progress(), 100);
+    EXPECT_EQ(view->result(), result);
+    EXPECT_TRUE(statusChanges.isEmpty());
 
     auto* cube = findItem(window->contentItem(), "shape1");
     ASSERT_NE(cube, nullptr);
@@ -411,6 +513,8 @@ TEST(Viewer, Window)
     EXPECT_FALSE(view->hasLines());
     EXPECT_TRUE(view->result().isEmpty());
     EXPECT_FALSE(history->isEnabled());
+    EXPECT_FALSE(showHistory->isEnabled());
+    EXPECT_TRUE(view->forceSeries().isEmpty());
     EXPECT_FALSE(view->saveForceHistory(csv));
     click(window, run);
     ASSERT_TRUE(QTest::qWaitFor([&] { return view->progress() == 100; }, 30000));
@@ -437,6 +541,38 @@ TEST(Viewer, Window)
     EXPECT_GT(lift, 0);
     EXPECT_GT(sideForce, 0);
     checkForceHistory(view, csv, 1);
+    click(window, showHistory);
+    auto* chart = findItem(window->contentItem(), "forceChart");
+    auto* average = findItem(window->contentItem(), "averagingWindow");
+    auto* full = findItem(window->contentItem(), "fullRun");
+    auto* closeChart = findItem(window->contentItem(), "closeForceChart");
+    ASSERT_TRUE(chart && chart->isVisible() && average && full && closeChart);
+    auto* plotDrag = findItem(chart, "plotDrag");
+    auto* plotLift = findItem(chart, "plotLift");
+    auto* plotSide = findItem(chart, "plotSide");
+    auto* cursor = findItem(chart, "plotCursor");
+    ASSERT_TRUE(plotDrag && plotLift && plotSide && cursor);
+    EXPECT_EQ(chart->property("first").toInt(), 0);
+    EXPECT_EQ(chart->property("last").toInt(), forces.value("forceSamples").toInt() - 1);
+    QTest::mouseMove(window, cursor->mapToScene(cursor->boundingRect().center()).toPoint());
+    ASSERT_TRUE(QTest::qWaitFor([&] { return cursor->property("containsMouse").toBool(); }, 2000));
+    EXPECT_NEAR(chart->property("sample").toInt(), chart->property("last").toInt() / 2.0, 1);
+    saveScreenshot(window, "force-history");
+    click(window, average);
+    EXPECT_EQ(chart->property("first").toInt(), view->forceSeries().value("averageStart").toInt());
+    click(window, plotDrag);
+    EXPECT_FALSE(plotDrag->property("checked").toBool());
+    saveScreenshot(window, "force-window");
+    click(window, plotLift);
+    EXPECT_FALSE(plotSide->isEnabled());
+    click(window, plotLift);
+    EXPECT_TRUE(plotSide->isEnabled());
+    click(window, plotDrag);
+    click(window, full);
+    EXPECT_EQ(chart->property("first").toInt(), 0);
+    click(window, closeChart);
+    ASSERT_TRUE(QTest::qWaitFor([&] { return !chart->isVisible(); }, 2000));
+    EXPECT_EQ(view->result(), forces);
     EXPECT_NEAR(forces.value("liftToDrag").toDouble(), lift / drag, 1e-10);
     EXPECT_NEAR(forces.value("resultant").toDouble(), std::hypot(drag, sideForce, lift), 1e-10);
 
@@ -517,6 +653,8 @@ TEST(Viewer, Window)
     checkMotion(window, view, true);
     click(window, lines);
     EXPECT_FALSE(lines->property("checked").toBool());
+    EXPECT_FALSE(view->property("linesVisible").toBool());
+    EXPECT_TRUE(view->property("animationEnabled").toBool());
     EXPECT_FALSE(motion->isEnabled());
     EXPECT_FALSE(pressure->isEnabled());
     EXPECT_FALSE(cp->isEnabled());
@@ -524,11 +662,20 @@ TEST(Viewer, Window)
     click(window, lines);
     checkMotion(window, view, true);
 
-    // A replacement calculation can finish before events from the old job are delivered.
+    // A synchronous restart must not let the first job publish with the replacement's stop token.
     click(window, cp);
+    click(window, showHistory);
+    ASSERT_TRUE(chart->isVisible());
+    EXPECT_EQ(chart->property("last").toInt(), view->result().value("forceSamples").toInt() - 1);
+    QObject::connect(
+        view, &FlowView::statusChanged, view, [view] { view->simulate(1, {}, 500, 300, 200, 0, 0, 0, 10); },
+        Qt::SingleShotConnection);
     view->simulate(1, {}, 500, 300, 200, 30, 0, 0, 14);
-    view->simulate(1, {}, 500, 300, 200, 0, 0, 0, 10);
     ASSERT_TRUE(QTest::qWaitFor([&] { return !view->running(); }, 5000));
+    EXPECT_FALSE(chart->isVisible());
+    EXPECT_EQ(chart->property("last").toInt(), -1);
+    EXPECT_FALSE(showHistory->isEnabled());
+    EXPECT_TRUE(view->forceSeries().isEmpty());
     EXPECT_EQ(view->result().value("force").toDouble(), 0);
     EXPECT_EQ(view->result().value("lift").toDouble(), 0);
     EXPECT_EQ(view->result().value("sideForce").toDouble(), 0);
