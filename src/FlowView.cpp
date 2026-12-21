@@ -164,7 +164,7 @@ bool FlowView::saveForceHistory(const QUrl& file) const
 }
 
 void FlowView::simulate(int shape, const QUrl& file, double xMm, double yMm, double zMm, double speed,
-                        double azimuth, double elevation, int resolution, GridMode mode)
+                        double azimuth, double elevation, int resolution, GridMode mode, int maxExtraWindows)
 {
     const flow::Settings settings{.shape = static_cast<flow::Shape>(shape),
                                   .stlPath = file.toLocalFile().toStdString(),
@@ -173,7 +173,8 @@ void FlowView::simulate(int shape, const QUrl& file, double xMm, double yMm, dou
                                   .azimuth = azimuth,
                                   .elevation = elevation,
                                   .resolution = resolution,
-                                  .refine = mode == LocalRefinement};
+                                  .refine = mode == LocalRefinement,
+                                  .maxExtraWindows = maxExtraWindows};
     clearRun();
     cancellation_ = std::stop_source{};
     // Compress the inlet speed range for playback. Local speed ratios stay unchanged.
@@ -229,7 +230,7 @@ void FlowView::calculate(const flow::Settings& settings, std::stop_token stop)
                 }
             });
         };
-        auto r = flow::solve(d, settings.speed, stop, progress);
+        auto r = flow::solve(d, settings.speed, stop, progress, settings.maxExtraWindows);
         if (stop.stop_requested())
         {
             return;
@@ -256,6 +257,24 @@ void FlowView::calculate(const flow::Settings& settings, std::stop_token stop)
         if (d.thinBoxCells)
         {
             values.insert("thinBoxCells", *d.thinBoxCells);
+        }
+        if (r.convergence)
+        {
+            const auto& c = *r.convergence;
+            values.insert("steady", c.steady());
+            values.insert("forceStatisticsStable", c.forceStatisticsStable());
+            values.insert("stepLimitReached",
+                          settings.maxExtraWindows > 0 && !c.steady() && r.steps == c.stepLimit);
+            values.insert("stepLimit", c.stepLimit);
+            values.insert("windowSteps", c.windowSteps);
+            values.insert("meanChange", c.meanChange);
+            values.insert("deviationChange", c.deviationChange);
+            values.insert("peakDeviation", c.peakDeviation);
+            values.insert("velocityChange", c.velocityChange);
+            values.insert("fluxImbalance", c.fluxImbalance);
+            values.insert("coefficientTolerance", c.coefficientTolerance);
+            values.insert("velocityTolerance", c.velocityTolerance);
+            values.insert("fluxTolerance", c.fluxTolerance);
         }
         if (r.viscosityRounding && r.viscosityRounding->warning())
         {

@@ -465,6 +465,7 @@ TEST(Solver, ZeroAndInvalidSpeed)
     EXPECT_EQ(result.steps, 0);
     EXPECT_TRUE(result.forceHistory.empty());
     EXPECT_FALSE(result.viscosityRounding);
+    EXPECT_FALSE(result.convergence);
     EXPECT_FALSE(result.dragDrift());
     ASSERT_EQ(result.pressure.size(), d.solid.size());
     EXPECT_EQ(result.pressureRange(d), std::make_pair(0.0, 0.0));
@@ -855,6 +856,7 @@ TEST(Solver, CancellationDoesNotPublishPartialResult)
     EXPECT_THROW(static_cast<void>(result.pressureRange(d)), std::invalid_argument);
     EXPECT_TRUE(result.forceHistory.empty());
     EXPECT_FALSE(result.viscosityRounding);
+    EXPECT_FALSE(result.convergence);
     EXPECT_FALSE(result.liftCoefficient);
     EXPECT_FALSE(result.sideCoefficient);
     EXPECT_FALSE(result.liftToDrag);
@@ -921,13 +923,211 @@ TEST(Solver, ForceHistoryCoversStartupAndReproducesReportedLoads)
     }
 }
 
+TEST(Solver, TimeChecksDistinguishStableStatisticsFromSteadyFlow)
+{
+    TimeConvergence check{100, 600, 0.01, 0.01, 0.01, 0.001, 0.01};
+    EXPECT_TRUE(check.steady());
+    check.meanChange = 0.011;
+    EXPECT_FALSE(check.forceStatisticsStable());
+    EXPECT_FALSE(check.steady());
+    check.meanChange = 0;
+    check.deviationChange = 0.011;
+    EXPECT_FALSE(check.forceStatisticsStable());
+    check.deviationChange = 0;
+    check.peakDeviation = 0.011;
+    EXPECT_TRUE(check.forceStatisticsStable());
+    EXPECT_FALSE(check.steady());
+    check.peakDeviation = 0;
+    check.velocityChange = 0.0011;
+    EXPECT_FALSE(check.steady());
+    check.velocityChange = 0;
+    check.fluxImbalance = 0.011;
+    EXPECT_FALSE(check.steady());
+}
+
+namespace
+{
+// Reconstruct both comparisons from three completed runs, using only physical fields and sample times.
+void checkWindowFields(const Domain& d, double speed, const Result& a, const Result& b, const Result& c)
+{
+    ASSERT_TRUE(c.convergence);
+    ASSERT_EQ(c.steps - b.steps, c.convergence->windowSteps);
+    ASSERT_EQ(b.steps - a.steps, c.convergence->windowSteps);
+    for (const auto* r : {&a, &b, &c})
+    {
+        ASSERT_EQ(r->velocity.size(), d.nodeCount());
+        ASSERT_EQ(r->pressure.size(), d.nodeCount());
+        ASSERT_FALSE(r->forceHistory.empty());
+    }
+
+    double ab = 0, bc = 0, volume = 0;
+    for (size_t i = 0; i < d.nodeCount(); ++i)
+    {
+        const bool fine = i >= d.solid.size();
+        const Grid& grid = fine ? static_cast<const Grid&>(*d.fine) : d;
+        const int node = static_cast<int>(fine ? i - d.solid.size() : i);
+        const int x = node % grid.nx, y = node / grid.nx % grid.ny, z = node / (grid.nx * grid.ny);
+        const bool ghost =
+            fine && (x == 0 || y == 0 || z == 0 || x == grid.nx - 1 || y == grid.ny - 1 || z == grid.nz - 1);
+        if (grid.solid[node] || ghost || (!fine && d.fine && d.fine->covers(x, y, z)))
+        {
+            continue;
+        }
+        const auto first = b.velocity[i] - a.velocity[i];
+        const auto second = c.velocity[i] - b.velocity[i];
+        const double weight = fine ? 1 : 8;
+        ab += weight * first.dot(first);
+        bc += weight * second.dot(second);
+        volume += weight;
+    }
+    EXPECT_NEAR(c.convergence->velocityChange, std::sqrt(std::max(ab, bc) / volume) / speed, 1e-7);
+
+    const double dx = d.length / (d.fine ? d.fine->resolution : d.resolution);
+    const double unit = dx / c.forceHistory.front().time;
+    const auto mismatch = [&](const Result& r) {
+        const auto flux = [&](size_t i) {
+            const double density = airDensity + 3 * r.pressure[i] / (unit * unit);
+            return density * r.velocity[i].x;
+        };
+        double in = 0, out = 0;
+        for (size_t i = 0; i < d.solid.size(); i += d.nx)
+        {
+            in += flux(i);
+            out += flux(i + d.nx - 1);
+        }
+        return std::abs(1 - out / in);
+    };
+    EXPECT_NEAR(c.convergence->fluxImbalance, std::max(mismatch(b), mismatch(c)), 1e-10);
+}
+} // namespace
+
+TEST(Solver, AdaptiveRunPreservesStartupAndMovesTheAveragingWindow)
+{
+    Settings s;
+    s.shape = Shape::Box;
+    s.azimuth = 25;
+    s.elevation = 15;
+    s.resolution = 6;
+    for (bool refine : {false, true})
+    {
+        SCOPED_TRACE(refine);
+        s.refine = refine;
+        const auto d = prepare(s);
+        const auto fixed = solve(d, s.speed);
+        ASSERT_TRUE(fixed.convergence);
+        ASSERT_FALSE(fixed.convergence->steady());
+        const int window = fixed.steps / 6;
+        EXPECT_EQ(fixed.convergence->windowSteps, window);
+        EXPECT_EQ(fixed.convergence->stepLimit, fixed.steps);
+        const auto r = solve(d, s.speed, {}, {}, 1);
+        ASSERT_TRUE(r.convergence);
+        EXPECT_FALSE(r.convergence->steady());
+        EXPECT_EQ(r.convergence->stepLimit, fixed.steps + window);
+        EXPECT_EQ(r.steps, fixed.steps + window);
+        const int ratio = refine ? 2 : 1;
+        const int count = ratio * window;
+        ASSERT_EQ(r.forceHistory.size(), ratio * r.steps);
+        for (size_t i = 0; i < fixed.forceHistory.size(); ++i)
+        {
+            EXPECT_DOUBLE_EQ(r.forceHistory[i].time, fixed.forceHistory[i].time);
+            EXPECT_DOUBLE_EQ(r.forceHistory[i].drag, fixed.forceHistory[i].drag);
+        }
+
+        // Recompute the means and population deviations in newtons from the exported samples.
+        double shift = 0, deviationShift = 0, peak = 0;
+        for (auto component : {&ForceSample::drag, &ForceSample::sideForce, &ForceSample::lift})
+        {
+            double previousMean = 0, previousSigma = 0;
+            for (int w = 3; w >= 1; --w)
+            {
+                const auto first = r.forceHistory.size() - w * count;
+                double sum = 0, squares = 0;
+                for (int i = 0; i < count; ++i)
+                {
+                    const auto& sample = r.forceHistory[first + i];
+                    EXPECT_EQ(sample.inAverage, w <= 2);
+                    const double force = sample.*component;
+                    sum += force;
+                    squares += force * force;
+                }
+                const double mean = sum / count;
+                const double sigma = std::sqrt(std::max(0.0, squares / count - mean * mean));
+                peak = std::max(peak, sigma);
+                if (w != 3)
+                {
+                    shift = std::max(shift, std::abs(mean - previousMean));
+                    deviationShift = std::max(deviationShift, std::abs(sigma - previousSigma));
+                }
+                if (w == 1 && component == &ForceSample::drag)
+                {
+                    EXPECT_NEAR(r.drag, (mean + previousMean) / 2, 1e-10);
+                }
+                previousMean = mean;
+                previousSigma = sigma;
+            }
+        }
+        const double scale = r.dynamicPressure * d.area;
+        EXPECT_NEAR(r.convergence->meanChange, shift / scale, 1e-10);
+        EXPECT_NEAR(r.convergence->deviationChange, deviationShift / scale, 1e-10);
+        EXPECT_NEAR(r.convergence->peakDeviation, peak / scale, 1e-10);
+        checkWindowFields(d, s.speed, fixed, r, solve(d, s.speed, {}, {}, 2));
+    }
+}
+
+TEST(Solver, LaminarSphereStopsBetweenTheNominalRunAndTheStepLimit)
+{
+    Settings s;
+    s.size.x = 0.015;
+    s.resolution = 6;
+    const auto r = solve(prepare(s), 0.1, {}, {}, 18);
+    ASSERT_TRUE(r.convergence);
+    const auto& check = *r.convergence;
+    EXPECT_TRUE(check.steady());
+    const int nominal = check.stepLimit - 18 * check.windowSteps;
+    EXPECT_GT(r.steps, nominal);
+    EXPECT_LT(r.steps, check.stepLimit);
+    EXPECT_EQ((r.steps - nominal) % check.windowSteps, 0);
+}
+
+TEST(Solver, CanCancelDuringAnExtension)
+{
+    Settings s;
+    s.resolution = 6;
+    s.refine = true;
+    const auto d = prepare(s);
+    EXPECT_THROW(solve(d, s.speed, {}, {}, -1), std::invalid_argument);
+    EXPECT_THROW(solve(d, s.speed, {}, {}, 19), std::invalid_argument);
+    std::stop_source stop;
+    int previous = 0;
+    const auto progress = [&](int percent, const auto*) {
+        EXPECT_GT(percent, previous);
+        EXPECT_LT(percent, 100);
+        previous = percent;
+        if (percent == 90) // One extra window puts the nominal endpoint just below 86%.
+        {
+            stop.request_stop();
+        }
+    };
+    const auto r = solve(d, s.speed, stop.get_token(), progress, 1);
+    EXPECT_EQ(previous, 90);
+    EXPECT_EQ(r.steps, 0);
+    EXPECT_TRUE(r.forceHistory.empty());
+    EXPECT_TRUE(r.velocity.empty());
+    EXPECT_TRUE(r.pressure.empty());
+    EXPECT_FALSE(r.convergence);
+}
+
 TEST(Solver, UniformFlowHasNoDragOrVorticity)
 {
     Settings s;
     s.resolution = 6;
     auto d = prepare(s);
     std::fill(d.solid.begin(), d.solid.end(), 0);
-    const auto result = solve(d, 10);
+    const auto result = solve(d, 10, {}, {}, 6);
+    ASSERT_TRUE(result.convergence);
+    EXPECT_TRUE(result.convergence->steady());
+    EXPECT_EQ(result.steps, 655);
+    EXPECT_LT(result.convergence->fluxImbalance, 0.0001);
     EXPECT_DOUBLE_EQ(result.drag, 0);
     EXPECT_DOUBLE_EQ(result.lift, 0);
     EXPECT_DOUBLE_EQ(result.sideForce, 0);
@@ -1008,6 +1208,7 @@ TEST(Refinement, PreservesFreeStreamAndHandlesCancellation)
     auto d = prepare(s);
     const auto still = solve(d, 0);
     EXPECT_FALSE(still.viscosityRounding);
+    EXPECT_FALSE(still.convergence);
     EXPECT_EQ(still.velocity.size(), d.nodeCount());
     EXPECT_EQ(still.pressure.size(), d.nodeCount());
     EXPECT_TRUE(trace(d, still.velocity, 0, still.pressure).empty());
@@ -1025,10 +1226,15 @@ TEST(Refinement, PreservesFreeStreamAndHandlesCancellation)
     EXPECT_TRUE(cancelled.pressure.empty());
     EXPECT_TRUE(cancelled.forceHistory.empty());
     EXPECT_FALSE(cancelled.viscosityRounding);
+    EXPECT_FALSE(cancelled.convergence);
 
     std::ranges::fill(d.solid, 0);
     std::ranges::fill(d.fine->solid, 0);
-    const auto result = solve(d, s.speed);
+    const auto result = solve(d, s.speed, {}, {}, 6);
+    ASSERT_TRUE(result.convergence);
+    EXPECT_TRUE(result.convergence->steady());
+    EXPECT_EQ(result.steps, 655);
+    EXPECT_LT(result.convergence->velocityChange, 0.0001);
     EXPECT_EQ(result.drag, 0);
     ASSERT_EQ(result.velocity.size(), d.nodeCount());
     ASSERT_EQ(result.pressure.size(), d.nodeCount());

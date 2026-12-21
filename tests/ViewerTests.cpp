@@ -109,7 +109,7 @@ void checkForceHistory(FlowView* view, const QUrl& file, int ratio)
     }
     EXPECT_EQ(rows, ratio * steps);
     ASSERT_GT(averaged, 0);
-    EXPECT_EQ(averaged, ratio * 2 * (steps / 6));
+    EXPECT_EQ(averaged, ratio * 2 * result.value("windowSteps").toInt());
     EXPECT_NEAR(sum.x / averaged, result.value("force").toDouble(), 1e-10);
     const double first = result.value("firstDragMean").toDouble();
     const double second = result.value("secondDragMean").toDouble();
@@ -314,9 +314,37 @@ TEST(Viewer, Language)
         window->resize(1000, 680);
         saveScreenshot(window, "english");
 
+        auto* timeStatus = findItem(window->contentItem(), "timeConvergence");
+        auto* automatic = findItem(window->contentItem(), "durationMode1");
+        ASSERT_TRUE(timeStatus && automatic);
+        EXPECT_TRUE(timeStatus->isVisible());
+        EXPECT_FALSE(result.value("stepLimitReached").toBool());
+        const int steps = result.value("steps").toInt();
+        EXPECT_EQ(steps, result.value("stepLimit").toInt());
+        // The button may be below the scroll area at the minimum window height.
+        ASSERT_TRUE(QMetaObject::invokeMethod(automatic, "clicked"));
+        ASSERT_TRUE(view->running());
+        EXPECT_FALSE(timeStatus->isVisible());
+        ASSERT_TRUE(QTest::qWaitFor([&] { return !view->running(); }, 60000));
+        ASSERT_TRUE(view->error().isEmpty()) << view->error().toStdString();
+        const int limit = steps + 6 * (steps / 6);
+        EXPECT_EQ(view->result().value("stepLimit").toInt(), limit);
+        EXPECT_EQ(view->result().value("steps").toInt(), limit);
+        EXPECT_TRUE(view->result().value("stepLimitReached").toBool());
+        EXPECT_TRUE(timeStatus->property("text").toString().startsWith("Step limit reached"));
+        QTemporaryDir directory;
+        ASSERT_TRUE(directory.isValid());
+        checkForceHistory(view, QUrl::fromLocalFile(directory.filePath("extended.csv")), 1);
+        click(window, russian);
+        EXPECT_TRUE(timeStatus->property("text").toString().startsWith("Достигнут лимит шагов"));
+        EXPECT_FALSE(view->running());
+        saveScreenshot(window, "time-limit");
+        click(window, english);
+
         // An existing failure must be retranslated without running the solver again.
         view->simulate(3, {}, 500, 300, 200, 12, 0, 0, 10);
         ASSERT_TRUE(QTest::qWaitFor([&] { return !view->running(); }, 5000));
+        EXPECT_FALSE(timeStatus->isVisible());
         auto* failure = findItem(window->contentItem(), "flowError");
         ASSERT_NE(failure, nullptr);
         EXPECT_EQ(failure->property("text").toString(), "Select an STL file.");
@@ -366,6 +394,7 @@ TEST(Viewer, Language)
         view->simulate(2, {}, 1000, 500, 150, 0, 0, 0, 10);
         ASSERT_TRUE(QTest::qWaitFor([&] { return !view->running(); }, 5000));
         EXPECT_FALSE(viscosity->isVisible());
+        EXPECT_FALSE(timeStatus->isVisible());
         EXPECT_TRUE(thin->isVisible());
         EXPECT_TRUE(thin->property("text").toString().contains("1.50"));
 
@@ -570,6 +599,9 @@ TEST(Viewer, Window)
     auto* full = findItem(window->contentItem(), "fullRun");
     auto* closeChart = findItem(window->contentItem(), "closeForceChart");
     ASSERT_TRUE(chart && chart->isVisible() && average && full && closeChart);
+    auto* diagnostics = findItem(window->contentItem(), "timeDiagnostics");
+    ASSERT_TRUE(diagnostics && diagnostics->isVisible());
+    EXPECT_TRUE(diagnostics->property("text").toString().contains("Значение / порог"));
     auto* plotDrag = findItem(chart, "plotDrag");
     auto* plotLift = findItem(chart, "plotLift");
     auto* plotSide = findItem(chart, "plotSide");

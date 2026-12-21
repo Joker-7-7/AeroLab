@@ -48,6 +48,7 @@ struct Settings
     double elevation = 0;     // degrees towards +Z
     int resolution = 10;      // cells per longest dimension
     bool refine = false;      // halve cell size around the body and in the near wake
+    int maxExtraWindows = 0;  // optional extensions of about L/U each, passed to solve
 };
 
 inline constexpr double airDensity = 1.225;          // kg/m^3
@@ -140,6 +141,27 @@ struct ViscosityRounding
     [[nodiscard]] bool warning() const;
 };
 
+struct TimeConvergence
+{
+    // Heuristic limits for a short observation interval. They do not measure discretization error.
+    static constexpr double coefficientTolerance = 0.01;
+    static constexpr double velocityTolerance = 0.001;
+    static constexpr double fluxTolerance = 0.01;
+
+    int windowSteps = 0; // Base steps per comparison window, about one L/U.
+    int stepLimit = 0;   // Base steps including all allowed extensions.
+    // Worst component over the last three windows, normalized by dynamic pressure times projected area.
+    double meanChange = 0;
+    double deviationChange = 0;
+    double peakDeviation = 0;
+    // Worst of the last two checks. Both values are dimensionless.
+    double velocityChange = 0; // Volume-weighted RMS change over one window divided by inlet speed.
+    double fluxImbalance = 0;  // Absolute inlet/outlet mass flux difference divided by inlet flux.
+
+    [[nodiscard]] bool forceStatisticsStable() const;
+    [[nodiscard]] bool steady() const;
+};
+
 struct Result
 {
     double drag = 0;        // N, along incoming velocity
@@ -160,8 +182,9 @@ struct Result
     std::optional<double> liftToDrag; // ratio of mean forces, undefined at zero drag
     // One sample per wall step, including both substeps when the grid is refined.
     std::vector<ForceSample> forceHistory;
-    // Absent at zero speed and after cancellation.
+    // Both diagnostics are absent at zero speed and after cancellation.
     std::optional<ViscosityRounding> viscosityRounding;
+    std::optional<TimeConvergence> convergence;
 
     // Check for large step-to-step oscillations using only the averaging window.
     bool dragOscillationWarning() const;
@@ -184,11 +207,13 @@ struct Result
     }
 };
 
-// The optional preview is only valid for the duration of the callback.
+// Percent is relative to the step limit. The optional preview is valid only during the callback.
 using Progress = std::function<void(int percent, const std::vector<Vec3>* preview)>;
 Domain prepare(const Settings& settings);
 // Synchronous. Cancellation returns empty velocity, pressure and force history.
-Result solve(const Domain& domain, double speed, std::stop_token stop = {}, Progress report = {});
+// Zero extra windows keeps the fixed duration. Allow 1 to 18 more windows to seek steady flow.
+Result solve(const Domain& domain, double speed, std::stop_token stop = {}, Progress report = {},
+             int maxExtraWindows = 0);
 Lines trace(const Domain& domain, const std::vector<Vec3>& velocity, double speed,
             const std::vector<double>& pressure = {});
 } // namespace flow

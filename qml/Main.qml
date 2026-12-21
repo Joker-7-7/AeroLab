@@ -33,6 +33,7 @@ ApplicationWindow {
     property int shape: 0
     property url stl
     property int quality: 0
+    property int durationMode: 0
     property int cameraMode: 0
     property bool initialized: false
     readonly property var names: [qsTr("Sphere"), qsTr("Cube"), qsTr("Box"), "STL"]
@@ -67,7 +68,8 @@ ApplicationWindow {
         delay.stop()
         view.simulate(shape, stl, dimX.value, dimY.value, dimZ.value,
                       speed.value, azimuth.value, elevation.value, resolutions[quality],
-                      refinement.checked ? FlowView.LocalRefinement : FlowView.UniformGrid)
+                      refinement.checked ? FlowView.LocalRefinement : FlowView.UniformGrid,
+                      [0, 6, 18][durationMode])
     }
     function change() {
         if (!initialized) return
@@ -125,6 +127,29 @@ ApplicationWindow {
         wrapMode: Text.Wrap
         color: "#fac674"
         font.pixelSize: 13
+    }
+    component TimeMetric: ColumnLayout {
+        id: metric
+        required property string title
+        required property var value
+        required property var limit
+        property bool percent: false
+        Layout.fillWidth: true
+        Layout.preferredWidth: 1
+        spacing: 3
+        Label { Layout.fillWidth: true; text: metric.title; color: "#a9bdd5"; font.pixelSize: 12 }
+        Label {
+            Layout.fillWidth: true
+            color: metric.value > metric.limit ? "#fac674" : "#68e5d6"
+            font.pixelSize: 13
+            font.weight: Font.DemiBold
+            text: {
+                if (!root.ready || metric.value === undefined) return ""
+                if (metric.percent)
+                    return root.format(100 * metric.value, 2) + "% / " + root.format(100 * metric.limit, 2) + "%"
+                return root.format(metric.value, 4) + " / " + root.format(metric.limit, 2)
+            }
+        }
     }
     component Action: Button {
         id: item
@@ -362,7 +387,7 @@ ApplicationWindow {
                         ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
                         ColumnLayout {
                             width: scroller.availableWidth
-                            spacing: 8
+                            spacing: 5
                             Caption { text: qsTr("GEOMETRY") }
                             RowLayout {
                                 Layout.fillWidth: true
@@ -529,6 +554,32 @@ ApplicationWindow {
                                 }
                                 color: "#8da2ba"
                                 font.pixelSize: 12
+                            }
+                            Rule { Layout.topMargin: 4; Layout.bottomMargin: 3 }
+                            Caption { text: qsTr("RUN LENGTH") }
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 6
+                                Repeater {
+                                    model: [qsTr("Fixed"), qsTr("Auto ×2"), qsTr("Auto ×4")]
+                                    Action {
+                                        required property string modelData
+                                        required property int index
+                                        objectName: "durationMode" + index
+                                        Layout.fillWidth: true
+                                        Layout.preferredWidth: 1
+                                        horizontalPadding: 4
+                                        text: modelData
+                                        highlight: root.durationMode === index
+                                        onClicked: {
+                                            root.durationMode = index
+                                            root.run()
+                                        }
+                                        ToolTip.visible: hovered
+                                        ToolTip.delay: 500
+                                        ToolTip.text: qsTr("Auto extends the fixed run until steady flow checks pass or the selected step limit is reached.")
+                                    }
+                                }
                             }
                         }
                     }
@@ -715,6 +766,18 @@ ApplicationWindow {
                                     return qsTr("Rounding changed molecular viscosity by %1%. Try a higher grid resolution.").arg(base)
                                 return qsTr("Rounding changed molecular viscosity by %1% on the base grid and %2% on the fine grid. Try a higher base resolution.")
                                     .arg(base).arg(root.format(100 * root.numbers.fineViscosityError, 1))
+                            }
+                        }
+                        SimulationWarning {
+                            objectName: "timeConvergence"
+                            visible: root.ready && root.numbers.steady !== undefined
+                            color: root.numbers.steady ? "#68e5d6" : "#fac674"
+                            text: {
+                                if (root.numbers.steady) return qsTr("Steady flow criteria met")
+                                const state = root.numbers.forceStatisticsStable
+                                    ? qsTr("Force statistics stable. Steady flow unconfirmed.")
+                                    : qsTr("Force statistics still changing.")
+                                return root.numbers.stepLimitReached ? qsTr("Step limit reached. %1").arg(state) : state
                             }
                         }
                         SimulationWarning {
@@ -1006,7 +1069,7 @@ ApplicationWindow {
         anchors.centerIn: parent
         modal: true
         width: Math.min(920, root.width - 64)
-        height: Math.min(560, root.height - 64)
+        height: Math.min(620, root.height - 64)
         padding: 24
         background: Rectangle { radius: 13; color: "#182535"; border.color: "#3f5166" }
         contentItem: ColumnLayout {
@@ -1040,6 +1103,51 @@ ApplicationWindow {
                 Layout.fillHeight: true
                 numberLocale: root.locale
                 series: historyPlot.visible && historyButton.enabled ? view.forceSeries() : null
+            }
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 7
+                Label {
+                    objectName: "timeDiagnostics"
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    color: "#b9cbdf"
+                    font.pixelSize: 13
+                    text: qsTr("Value / limit   ·   3 windows of %1 steps   ·   Coefficients use projected area   ·   %2 of %3 steps")
+                        .arg(root.format(root.numbers.windowSteps, 0)).arg(root.format(root.numbers.steps, 0))
+                        .arg(root.format(root.numbers.stepLimit, 0))
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+                    TimeMetric {
+                        title: qsTr("Mean shift")
+                        value: root.numbers.meanChange
+                        limit: root.numbers.coefficientTolerance
+                    }
+                    TimeMetric {
+                        title: qsTr("Change in σ")
+                        value: root.numbers.deviationChange
+                        limit: root.numbers.coefficientTolerance
+                    }
+                    TimeMetric {
+                        title: qsTr("Peak σ")
+                        value: root.numbers.peakDeviation
+                        limit: root.numbers.coefficientTolerance
+                    }
+                    TimeMetric {
+                        title: qsTr("RMS velocity change")
+                        value: root.numbers.velocityChange
+                        limit: root.numbers.velocityTolerance
+                        percent: true
+                    }
+                    TimeMetric {
+                        title: qsTr("Mass flow mismatch")
+                        value: root.numbers.fluxImbalance
+                        limit: root.numbers.fluxTolerance
+                        percent: true
+                    }
+                }
             }
             RowLayout {
                 Layout.fillWidth: true
@@ -1075,7 +1183,8 @@ ApplicationWindow {
                 model: [
                     qsTr("At zero angles, air flows along +X. Azimuth rotates the flow toward +Y and elevation tilts it toward +Z. Rotating the camera does not affect the simulation."),
                     qsTr("For STL files, enter the largest dimension in millimeters. The model must be closed. Walls and gaps smaller than a grid cell may disappear."),
-                    qsTr("The D3Q19 solver averages forces over the final third of the run. At zero angles, drag acts along +X, side force along +Y and lift along +Z. These axes rotate with the flow. σ measures drag fluctuations."),
+                    qsTr("The D3Q19 solver averages forces over the last two windows. Each window lasts about L/U. Auto compares three windows and checks velocity and mass flow. See Force history for details."),
+                    qsTr("At zero angles, drag acts along +X, side force along +Y and lift along +Z. These axes rotate with the flow. σ measures drag fluctuations."),
                     qsTr("Cd, Cl and Cy use the projected area by default. Enter a fixed reference area to compare angles. L/D is the signed ratio of mean lift to mean drag."),
                     qsTr("Highlights follow the local airflow at a scaled speed. Vorticity also shows strong shear. Pressure shows the final static pressure relative to the inlet. Blue means lower pressure and red means higher pressure."),
                     qsTr("Cₚ = (p − p∞) / (½ρU²), where U is the inlet speed. Colors span −1 to +1. The range under the model name includes all values. Cₚ is undefined at zero speed."),

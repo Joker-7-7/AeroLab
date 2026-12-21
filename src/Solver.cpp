@@ -480,16 +480,24 @@ std::optional<DragDrift> Result::dragDrift() const
     return DragDrift{first, second, change > 0.05 * std::abs(drag) && change > 0.5 * fluctuation};
 }
 
-std::pair<double, double> Result::pressureRange(const Domain& d) const
+bool TimeConvergence::forceStatisticsStable() const
 {
-    d.validate();
-    if (pressure.size() != d.nodeCount())
-    {
-        throw std::invalid_argument("FieldSizeMismatch");
-    }
+    // Absolute coefficient changes remain meaningful when lift or side force crosses zero.
+    return meanChange <= coefficientTolerance && deviationChange <= coefficientTolerance;
+}
 
-    // The inlet corner is always fluid and outside the refinement block.
-    double low = pressure.front(), high = low;
+bool TimeConvergence::steady() const
+{
+    // Repeatable statistics can still describe a fluctuating load or a moving wake.
+    return forceStatisticsStable() && peakDeviation <= coefficientTolerance &&
+           velocityChange <= velocityTolerance && fluxImbalance <= fluxTolerance;
+}
+
+namespace
+{
+// Visit each physical fluid volume once. Eight fine cells replace a covered parent.
+void forEachActiveFluid(const Domain& d, auto visit)
+{
     const auto include = [&](const Grid& grid, size_t offset, int margin, const RefinedGrid* block) {
         for (int z = margin; z < grid.nz - margin; ++z)
         {
@@ -502,9 +510,7 @@ std::pair<double, double> Result::pressureRange(const Domain& d) const
                     {
                         continue;
                     }
-                    const double value = pressure[offset + i];
-                    low = std::min(low, value);
-                    high = std::max(high, value);
+                    visit(offset + i, offset == 0 ? 1.0 : 0.125);
                 }
             }
         }
@@ -514,15 +520,126 @@ std::pair<double, double> Result::pressureRange(const Domain& d) const
     {
         include(*d.fine, d.solid.size(), 1, nullptr);
     }
+}
+
+struct FieldMonitor
+{
+    std::vector<std::array<float, 3>> previous;
+    double previousChange = 0, previousImbalance = 0;
+
+    void sample(const Domain& d, const Level& base, const std::optional<Level>& fine, double inlet,
+                TimeConvergence& check)
+    {
+        // Store one synchronized velocity snapshot in lattice units. Both levels share a velocity scale.
+        const bool first = previous.empty();
+        if (first)
+        {
+            previous.resize(d.nodeCount());
+        }
+        double sum = 0, volume = 0;
+        const auto offset = d.solid.size();
+        forEachActiveFluid(d, [&](size_t i, double weight) {
+            const auto m = moments(i < offset ? base.current[i] : fine->current[i - offset]);
+            const std::array<float, 3> velocity{m.jx / m.rho, m.jy / m.rho, m.jz / m.rho};
+            if (!first)
+            {
+                for (int k = 0; k < 3; ++k)
+                {
+                    const double delta = double(velocity[k]) - previous[i][k];
+                    sum += weight * delta * delta;
+                }
+            }
+            previous[i] = velocity;
+            volume += weight;
+        });
+        const double change = std::sqrt(sum / volume) / inlet;
+
+        // Outer faces are always coarse. The lateral equilibrium boundaries have zero normal momentum.
+        double in = 0, out = 0;
+        for (int z = 0; z < d.nz; ++z)
+        {
+            for (int y = 0; y < d.ny; ++y)
+            {
+                in += moments(base.current[d.index(0, y, z)]).jx;
+                out += moments(base.current[d.index(d.nx - 1, y, z)]).jx;
+            }
+        }
+        const double imbalance = std::abs(in - out) / in;
+        if (!std::isfinite(change) || !std::isfinite(imbalance))
+        {
+            throw std::runtime_error("UnstableFlow");
+        }
+        check.velocityChange = std::max(previousChange, change);
+        check.fluxImbalance = std::max(previousImbalance, imbalance);
+        previousChange = change;
+        previousImbalance = imbalance;
+    }
+};
+
+// Each adjacent pair must agree. Keep both fine impulses in their original order.
+void compareLoads(TimeConvergence& check, std::span<const Vec3> impulses, double referenceImpulse)
+{
+    const auto largest = [](Vec3 v) { return std::max({std::abs(v.x), std::abs(v.y), std::abs(v.z)}); };
+    const auto count = impulses.size() / 3;
+    Vec3 previousMean, previousDeviation;
+    check.meanChange = check.deviationChange = check.peakDeviation = 0;
+    for (size_t i = 0; i < 3; ++i)
+    {
+        const auto window = impulses.subspan(i * count, count);
+        Vec3 sum;
+        for (auto force : window)
+        {
+            sum = sum + force;
+        }
+        const Vec3 mean = sum * (1.0 / count);
+        Vec3 squared;
+        for (auto force : window)
+        {
+            const auto delta = force - mean;
+            squared = squared + Vec3{delta.x * delta.x, delta.y * delta.y, delta.z * delta.z};
+        }
+        const Vec3 deviation{std::sqrt(squared.x / count), std::sqrt(squared.y / count),
+                             std::sqrt(squared.z / count)};
+        if (i > 0)
+        {
+            check.meanChange = std::max(check.meanChange, largest(mean - previousMean) / referenceImpulse);
+            check.deviationChange =
+                std::max(check.deviationChange, largest(deviation - previousDeviation) / referenceImpulse);
+        }
+        check.peakDeviation = std::max(check.peakDeviation, largest(deviation) / referenceImpulse);
+        previousMean = mean;
+        previousDeviation = deviation;
+    }
+}
+} // namespace
+
+std::pair<double, double> Result::pressureRange(const Domain& d) const
+{
+    d.validate();
+    if (pressure.size() != d.nodeCount())
+    {
+        throw std::invalid_argument("FieldSizeMismatch");
+    }
+
+    // The inlet corner is always fluid and outside the refinement block.
+    double low = pressure.front(), high = low;
+    forEachActiveFluid(d, [&](size_t i, double) {
+        low = std::min(low, pressure[i]);
+        high = std::max(high, pressure[i]);
+    });
     return {low, high};
 }
 
-Result solve(const Domain& d, double speed, std::stop_token stop, Progress report)
+Result solve(const Domain& d, double speed, std::stop_token stop, Progress report, int maxExtraWindows)
 {
     d.validate();
     if (speed != 0 && !(speed >= 0.1 && speed <= 70))
     {
         throw std::invalid_argument("SpeedOutOfRange");
+    }
+    if (maxExtraWindows < 0 || maxExtraWindows > 18)
+    {
+        throw std::invalid_argument("InvalidSettings");
     }
     if (stop.stop_requested())
     {
@@ -560,9 +677,17 @@ Result solve(const Domain& d, double speed, std::stop_token stop, Progress repor
     const double wallStepTime = dx / velocityUnit;
     const double forceUnit = airDensity * dx * dx * velocityUnit * velocityUnit;
     const int targetWallSteps = static_cast<int>(std::ceil(6.0 * wallResolution / std::max(0.015f, inlet)));
-    const int steps = (targetWallSteps + ratio - 1) / ratio;
-    const int averaging = 2 * (steps / 6);
-    result.forceHistory.reserve(ratio * steps);
+    const int nominalSteps = (targetWallSteps + ratio - 1) / ratio;
+    const int window = nominalSteps / 6;
+    const int stepLimit = nominalSteps + maxExtraWindows * window;
+    const int firstSnapshot = nominalSteps - 2 * window;
+    TimeConvergence check{window, stepLimit};
+    FieldMonitor monitor;
+    // The final averaging window is known only after the stopping decision.
+    std::vector<Vec3> impulses;
+    impulses.reserve(ratio * stepLimit);
+    result.dynamicPressure = 0.5 * airDensity * speed * speed;
+    const double referenceForce = result.dynamicPressure * d.area;
 
     Level base(d, tau, d.fine ? &*d.fine : nullptr);
     std::optional<Level> fine;
@@ -596,10 +721,8 @@ Result solve(const Domain& d, double speed, std::stop_token stop, Progress repor
         const float t = std::min(1.f, float(wallStep) / rampSteps);
         return inlet * t * t * (3 - 2 * t);
     };
-    Vec3 sum;
-    double sumSquaredDrag = 0;
     int previous = 0;
-    for (int step = 1; step <= steps; ++step)
+    for (int step = 1; step <= stepLimit; ++step)
     {
         if (stop.stop_requested())
         {
@@ -619,23 +742,11 @@ Result solve(const Domain& d, double speed, std::stop_token stop, Progress repor
             }
         }
 
-        const auto recordForce = [&](Vec3 impulse) {
-            const double time = (result.forceHistory.size() + 1) * wallStepTime;
-            const auto force = impulse * forceUnit;
-            const bool inAverage = step > steps - averaging;
-            result.forceHistory.push_back({time, force.x, force.y, force.z, inAverage});
-            // Preserve the original averaging window and accumulation in lattice units.
-            if (inAverage)
-            {
-                sum = sum + impulse;
-                sumSquaredDrag += impulse.x * impulse.x;
-            }
-        };
         const auto impulse = base.advance(end - start, true);
         if (fine)
         {
             const float mid = inletAt(wallStep - 1);
-            recordForce(fine->advance(mid - start, false));
+            impulses.push_back(fine->advance(mid - start, false));
             if (stop.stop_requested())
             {
                 return {};
@@ -643,15 +754,15 @@ Result solve(const Domain& d, double speed, std::stop_token stop, Progress repor
             // Both fine boundaries use the same prediction before restriction changes
             // the overlapping parents. The second advance swaps in the full-step ghosts.
             coupling->advanceGhosts(base.current, fine->current, fine->next);
-            recordForce(fine->advance(end - mid, false));
+            impulses.push_back(fine->advance(end - mid, false));
             coupling->restrictToCoarse(fine->current, base.current);
         }
         else
         {
-            recordForce(impulse);
+            impulses.push_back(impulse);
         }
 
-        const int percent = 100 * step / steps;
+        const int percent = 100 * step / stepLimit;
         if (report && percent > previous && percent < 100)
         {
             previous = percent;
@@ -665,17 +776,54 @@ Result solve(const Domain& d, double speed, std::stop_token stop, Progress repor
                 report(percent, nullptr);
             }
         }
+
+        if (step >= firstSnapshot && (step - firstSnapshot) % window == 0)
+        {
+            if (stop.stop_requested())
+            {
+                return {};
+            }
+            monitor.sample(d, base, fine, inlet, check);
+            if (step >= nominalSteps)
+            {
+                compareLoads(check, std::span(impulses).last(3 * ratio * window), referenceForce / forceUnit);
+                if (check.steady())
+                {
+                    break;
+                }
+            }
+        }
     }
 
-    const int samples = ratio * averaging;
+    if (stop.stop_requested())
+    {
+        return {};
+    }
+    monitor = {}; // Release the comparison field before allocating the final fields.
+    result.convergence = check;
+    result.steps = static_cast<int>(impulses.size()) / ratio;
+    const int samples = 2 * ratio * window;
+    Vec3 sum;
+    double sumSquaredDrag = 0;
+    result.forceHistory.reserve(impulses.size());
+    for (size_t i = 0; i < impulses.size(); ++i)
+    {
+        const auto force = impulses[i] * forceUnit;
+        const bool inAverage = i >= impulses.size() - samples;
+        result.forceHistory.push_back({(i + 1) * wallStepTime, force.x, force.y, force.z, inAverage});
+        if (inAverage)
+        {
+            // Preserve the original accumulation order and units even when the window moves.
+            sum = sum + impulses[i];
+            sumSquaredDrag += impulses[i].x * impulses[i].x;
+        }
+    }
     const double meanDrag = sum.x / samples;
     result.drag = forceUnit * meanDrag;
     result.sideForce = forceUnit * (sum.y / samples);
     result.lift = forceUnit * (sum.z / samples);
     const double dragVariance = sumSquaredDrag / samples - meanDrag * meanDrag;
     result.fluctuation = forceUnit * std::sqrt(std::max(0.0, dragVariance));
-    result.dynamicPressure = 0.5 * airDensity * speed * speed;
-    const double referenceForce = result.dynamicPressure * d.area;
     result.coefficient = result.drag / referenceForce;
     result.liftCoefficient = result.lift / referenceForce;
     result.sideCoefficient = result.sideForce / referenceForce;
@@ -685,7 +833,10 @@ Result solve(const Domain& d, double speed, std::stop_token stop, Progress repor
     }
     result.pressure.resize(d.nodeCount());
     result.velocity = extractFields(d, base, fine, velocityUnit, result.pressure);
-    result.steps = steps;
+    if (stop.stop_requested())
+    {
+        return {};
+    }
     return result;
 }
 } // namespace flow

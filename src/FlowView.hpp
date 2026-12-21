@@ -52,8 +52,10 @@ class FlowView : public QQuickVTKItem
     bool hasLines() const noexcept { return snapshot_.hasLines(); }
 
     // Replaces the active run. Dimensions are in mm, speed in m/s and angles in degrees.
+    // maxExtraWindows caps extensions in intervals of about one body length of travel.
     Q_INVOKABLE void simulate(int shape, const QUrl& file, double xMm, double yMm, double zMm, double speed,
-                              double azimuth, double elevation, int resolution, GridMode mode = UniformGrid);
+                              double azimuth, double elevation, int resolution, GridMode mode = UniformGrid,
+                              int maxExtraWindows = 0);
     Q_INVOKABLE void cancel();
     // On-demand snapshot of the completed run in seconds and newtons. Empty without samples.
     [[nodiscard]] Q_INVOKABLE QVariantMap forceSeries() const;

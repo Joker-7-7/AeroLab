@@ -274,6 +274,26 @@
         <translation>%1 узлов</translation>
     </message>
     <message>
+        <source>RUN LENGTH</source>
+        <translation>ДЛИТЕЛЬНОСТЬ РАСЧЁТА</translation>
+    </message>
+    <message>
+        <source>Fixed</source>
+        <translation>Обычная</translation>
+    </message>
+    <message>
+        <source>Auto ×2</source>
+        <translation>Авто ×2</translation>
+    </message>
+    <message>
+        <source>Auto ×4</source>
+        <translation>Авто ×4</translation>
+    </message>
+    <message>
+        <source>Auto extends the fixed run until steady flow checks pass or the selected step limit is reached.</source>
+        <translation>В режиме «Авто» расчёт продлевается до выполнения критериев стационарности или достижения лимита шагов.</translation>
+    </message>
+    <message>
         <source>Stop simulation</source>
         <translation>Остановить расчёт</translation>
     </message>
@@ -340,6 +360,22 @@
     <message>
         <source>Rounding changed molecular viscosity by %1% on the base grid and %2% on the fine grid. Try a higher base resolution.</source>
         <translation>Погрешность округления молекулярной вязкости составляет %1 % на базовой сетке и %2 % на сгущённой. Повысьте разрешение базовой сетки.</translation>
+    </message>
+    <message>
+        <source>Steady flow criteria met</source>
+        <translation>Критерии стационарности выполнены</translation>
+    </message>
+    <message>
+        <source>Force statistics stable. Steady flow unconfirmed.</source>
+        <translation>Статистика сил стабильна. Стационарность потока не подтверждена.</translation>
+    </message>
+    <message>
+        <source>Force statistics still changing.</source>
+        <translation>Статистика сил ещё меняется.</translation>
+    </message>
+    <message>
+        <source>Step limit reached. %1</source>
+        <translation>Достигнут лимит шагов. %1</translation>
     </message>
     <message>
         <source>Mean drag shifted from %1 to %2 N across the averaging window. Check the force history.</source>
@@ -418,8 +454,28 @@
         <translation>Качество L/D</translation>
     </message>
     <message>
-        <source>The D3Q19 solver averages forces over the final third of the run. At zero angles, drag acts along +X, side force along +Y and lift along +Z. These axes rotate with the flow. σ measures drag fluctuations.</source>
-        <translation>Решатель D3Q19 усредняет силы за последнюю треть расчёта. При нулевых углах ось сопротивления направлена вдоль +X, боковой силы — вдоль +Y, подъёмной — вдоль +Z. Оси поворачиваются вместе с потоком. σ показывает колебания сопротивления.</translation>
+        <source>Value / limit   ·   3 windows of %1 steps   ·   Coefficients use projected area   ·   %2 of %3 steps</source>
+        <translation>Значение / порог   ·   3 окна   ·   Шагов в окне %1   ·   Коэффициенты по площади проекции   ·   Шагов %2 из %3</translation>
+    </message>
+    <message>
+        <source>Mean shift</source>
+        <translation>Сдвиг среднего</translation>
+    </message>
+    <message>
+        <source>Change in σ</source>
+        <translation>Изменение σ</translation>
+    </message>
+    <message>
+        <source>Peak σ</source>
+        <translation>Максимум σ</translation>
+    </message>
+    <message>
+        <source>RMS velocity change</source>
+        <translation>Изменение скорости (RMS)</translation>
+    </message>
+    <message>
+        <source>Mass flow mismatch</source>
+        <translation>Невязка расхода массы</translation>
     </message>
     <message>
         <source>Cd, Cl and Cy use the projected area by default. Enter a fixed reference area to compare angles. L/D is the signed ratio of mean lift to mean drag.</source>
@@ -472,6 +528,14 @@
     <message>
         <source>For STL files, enter the largest dimension in millimeters. The model must be closed. Walls and gaps smaller than a grid cell may disappear.</source>
         <translation>Для STL укажите наибольший габарит в миллиметрах. Модель должна быть замкнутой. Тонкие стенки и зазоры меньше шага сетки могут исчезнуть.</translation>
+    </message>
+    <message>
+        <source>The D3Q19 solver averages forces over the last two windows. Each window lasts about L/U. Auto compares three windows and checks velocity and mass flow. See Force history for details.</source>
+        <translation>Решатель D3Q19 усредняет силы за последние два окна длительностью около L/U каждое. Режим «Авто» сравнивает три окна и проверяет скорость и массовый расход. Подробности в истории сил.</translation>
+    </message>
+    <message>
+        <source>At zero angles, drag acts along +X, side force along +Y and lift along +Z. These axes rotate with the flow. σ measures drag fluctuations.</source>
+        <translation>При нулевых углах ось сопротивления направлена вдоль +X, боковой силы — вдоль +Y, подъёмной — вдоль +Z. Оси поворачиваются вместе с потоком. σ показывает колебания сопротивления.</translation>
     </message>
     <message>
         <source>Highlights follow the local airflow at a scaled speed. Vorticity also shows strong shear. Pressure shows the final static pressure relative to the inlet. Blue means lower pressure and red means higher pressure.</source>

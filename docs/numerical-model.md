@@ -38,6 +38,44 @@ node counts can have different solid masks.
   For a valid domain, `pressureRange` rejects a field of the wrong size with
   `std::invalid_argument("FieldSizeMismatch")`.
 
+## Time convergence
+
+The [run length controls](../README.md#time-convergence) set the number of
+extra windows allowed by `solve`. For a fixed run of B base steps, a window
+has W = floor(B / 6) base steps. The first decision is at B and later
+decisions are W steps apart. The maximum is B + `maxExtraWindows` × W.
+Extension keeps the original startup ramp and both levels' time steps.
+Every decision follows synchronization of both grids. Zero speed and
+cancellation leave `Result::convergence` empty.
+
+`TimeConvergence` stores the worst measurements at the final decision.
+
+- Use the last three disjoint windows of W steps each. Include every wall
+  impulse, so a refined window contains 2W samples. Compute each force
+  component's mean and population standard deviation in each window.
+  Take the largest absolute changes across adjacent windows and the largest
+  standard deviation across all three. Divide by the dynamic pressure times
+  the projected area. This gives a common scale even near zero lift.
+- At each window end, sample velocity in lattice units at the same active
+  fluid nodes used by `pressureRange`. Compare successive snapshots using
+  `sqrt(sum(V |Δu|²) / sum(V)) / U` with velocity and inlet speed in the
+  same units. Fine cells have one eighth of a base cell's volume. Keep one
+  previous snapshot with three floats per node. Accumulate in double precision.
+- At the last two window ends, sum axial momentum density over each outer
+  X face. Equal face cell areas cancel in `abs(in − out) / in`. The lateral
+  boundaries impose zero normal velocity. This instantaneous mismatch can
+  include transient storage and gives no measure of local interface leakage.
+
+The [thresholds](../README.md#time-convergence) screen for changes on the
+scale of a hundredth of a force coefficient and a percent of inlet mass
+flow. The velocity check uses a tighter fraction because the wake occupies
+only part of the averaging volume. Each of the two comparisons must pass.
+Stable force statistics alone do not stop automatic extension.
+
+The last 2W steps of the completed run define the reported force means,
+drag fluctuation and `inAverage` flags. The older window used for comparison
+does not enter those loads.
+
 ## Precision and regression checks
 
 [Lattice populations](../src/Lattice.hpp) use `float`. Wall impulse and
@@ -72,6 +110,8 @@ Use the following [core tests](../tests/FlowTests.cpp) as starting points.
 | Precision | Reject loss of molecular viscosity even with a finer wall grid | `Solver.RejectsRelaxationRoundedToHalfOnEitherGridMode` |
 | Precision | Detect partial loss of precision independently on each grid | `Solver.ReportsViscosityRoundingOnEachActiveGrid`, `Solver.ViscosityWarningChecksBothSignsAndBothLevels` |
 | Drag drift | Compare equal halves without startup samples | `Solver.DragDriftSeparatesMeanShiftFromNoiseAndStartup` |
+| Time convergence | Preserve the ramp, shift the averaging window and compare loads on both grids | `Solver.AdaptiveRunPreservesStartupAndMovesTheAveragingWindow` |
+| Automatic extension | Stop at a synchronized checkpoint or cancel without publishing partial fields | `Solver.LaminarSphereStopsBetweenTheNominalRunAndTheStepLimit`, `Solver.CanCancelDuringAnExtension` |
 | Wall reflection | Mass balance and transferred momentum | `Solver.WallInterpolationConservesMassAndTransfersMomentum` |
 | Accumulation order | Mirroring the flow reverses only the corresponding transverse force | `Solver.MirroredFlowReversesOnlyTheCorrespondingTransverseForce` |
 | Grid coupling | Linear density transfer at both fine substeps | `Refinement.TransfersLinearDensityAcrossAllFacesAndHalfSteps` |

@@ -38,7 +38,10 @@ requires VTK.
 The GUI thread owns the completed force history. Opening the plot calls
 `FlowView::forceSeries` to copy the same samples used for CSV into columns.
 The first sample marked `inAverage` sets the start of the displayed window.
-Closing the plot releases this copy. The solver owns the drift diagnostic.
+Closing the plot releases this copy. The solver owns the drift diagnostic
+and the [time convergence checks](numerical-model.md#time-convergence).
+The view passes the selected extension budget with the run settings and
+publishes the final measurements, limits and stopping status together.
 
 ## Display options
 
