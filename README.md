@@ -38,7 +38,9 @@ Use **Русский** or **English** in the top bar to switch the interface lan
 
 AeroLab checks the solid mask on the grid used for wall forces. With **Local refinement ×2** this is the fine grid. If a box breaks into disconnected pieces, the run stops. A connected box thinner than two cells gets a warning with the thickness in cell widths. A single STL shell that breaks into pieces also gets a warning. A model with several shells can legitimately contain separate parts.
 
-At very high Reynolds numbers, rounding can erase the molecular viscosity on the base grid. In that case the solver stops before time stepping. Choose a higher base resolution or reduce the speed or model size. Local refinement alone leaves the base spacing unchanged.
+At high Reynolds numbers, rounding the relaxation time can change the molecular viscosity represented on the grid. An amber warning appears after the run if the [relative error](docs/numerical-model.md#precision-and-regression-checks) exceeds 5% in magnitude on either active grid. With local refinement the warning shows both errors. Positive values mean the represented viscosity is too high. This threshold is a diagnostic heuristic. It gives no error bound for the forces or coefficients.
+
+If rounding erases the molecular viscosity entirely, the solver stops before time stepping. Try a higher base resolution or reduce the speed or model size. Local refinement alone leaves the base spacing unchanged.
 
 ### STL resolution checks
 

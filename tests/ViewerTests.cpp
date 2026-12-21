@@ -266,6 +266,9 @@ TEST(Viewer, Language)
         const auto result = view->result();
         auto* range = findItem(window->contentItem(), "pressureRange");
         auto* cpRange = findItem(window->contentItem(), "cpRange");
+        auto* viscosity = findItem(window->contentItem(), "viscosityRoundingWarning");
+        ASSERT_NE(viscosity, nullptr);
+        EXPECT_FALSE(viscosity->isVisible());
         auto* oscillations = findItem(window->contentItem(), "dragOscillationWarning");
         ASSERT_NE(oscillations, nullptr);
         ASSERT_TRUE(result.contains("dragOscillationWarning"));
@@ -339,10 +342,30 @@ TEST(Viewer, Language)
         click(window, english);
         EXPECT_TRUE(failure->property("text").toString().startsWith("At this Reynolds number"));
 
+        view->simulate(0, {}, 20000, 0, 0, 40, 0, 0, 10);
+        ASSERT_TRUE(QTest::qWaitFor([&] { return !view->running(); }, 30000));
+        ASSERT_TRUE(view->error().isEmpty()) << view->error().toStdString();
+        EXPECT_TRUE(viscosity->isVisible());
+        EXPECT_TRUE(viscosity->property("text").toString().contains("by 92.7%"));
+        EXPECT_FALSE(view->result().contains("fineViscosityError"));
+
+        // Keep the 2 m base spacing while reducing the size of the refined test.
+        view->simulate(0, {}, 12000, 0, 0, 40, 0, 0, 6, FlowView::LocalRefinement);
+        EXPECT_FALSE(viscosity->isVisible());
+        ASSERT_TRUE(QTest::qWaitFor([&] { return !view->running(); }, 30000));
+        ASSERT_TRUE(view->error().isEmpty()) << view->error().toStdString();
+        EXPECT_TRUE(viscosity->isVisible());
+        EXPECT_TRUE(viscosity->property("text").toString().contains("92.7% on the base grid and -3.7%"));
+        click(window, russian);
+        EXPECT_TRUE(viscosity->property("text").toString().contains("92,7 % на базовой сетке"));
+        EXPECT_TRUE(viscosity->property("text").toString().contains("-3,7 % на сгущённой"));
+        click(window, english);
+
         auto* thin = findItem(window->contentItem(), "thinBoxWarning");
         ASSERT_NE(thin, nullptr);
         view->simulate(2, {}, 1000, 500, 150, 0, 0, 0, 10);
         ASSERT_TRUE(QTest::qWaitFor([&] { return !view->running(); }, 5000));
+        EXPECT_FALSE(viscosity->isVisible());
         EXPECT_TRUE(thin->isVisible());
         EXPECT_TRUE(thin->property("text").toString().contains("1.50"));
 

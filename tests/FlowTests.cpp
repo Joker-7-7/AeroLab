@@ -464,6 +464,7 @@ TEST(Solver, ZeroAndInvalidSpeed)
     EXPECT_FALSE(result.pressureCoefficient(0).has_value());
     EXPECT_EQ(result.steps, 0);
     EXPECT_TRUE(result.forceHistory.empty());
+    EXPECT_FALSE(result.viscosityRounding);
     EXPECT_FALSE(result.dragDrift());
     ASSERT_EQ(result.pressure.size(), d.solid.size());
     EXPECT_EQ(result.pressureRange(d), std::make_pair(0.0, 0.0));
@@ -497,6 +498,47 @@ TEST(Solver, RejectsRelaxationRoundedToHalfOnEitherGridMode)
         std::stop_source stop;
         EXPECT_NO_THROW(solve(d, 40, stop.get_token(), [&](int, auto*) { stop.request_stop(); }));
         EXPECT_TRUE(stop.stop_requested());
+    }
+}
+
+TEST(Solver, ViscosityWarningChecksBothSignsAndBothLevels)
+{
+    ViscosityRounding rounding{0.05, -0.05};
+    EXPECT_FALSE(rounding.warning());
+    rounding.fineError = -0.051;
+    EXPECT_TRUE(rounding.warning());
+    rounding.fineError.reset();
+    rounding.baseError = -0.051;
+    EXPECT_TRUE(rounding.warning());
+    rounding.baseError = 0.051;
+    EXPECT_TRUE(rounding.warning());
+}
+
+TEST(Solver, ReportsViscosityRoundingOnEachActiveGrid)
+{
+    Settings s;
+    s.size.x = 12;
+    s.speed = 40;
+    s.resolution = 6;
+    // Cell widths are 2 m and 1 m. Both relaxation times round to the first float above 0.5.
+    // Convert that one step back to physical viscosity using the velocity and length units.
+    const double velocityUnit = s.speed / 0.055f;
+    const double viscosityPerMetre = std::ldexp(1.0, -24) / 3 * velocityUnit;
+    for (bool refine : {false, true})
+    {
+        SCOPED_TRACE(refine);
+        s.refine = refine;
+        const auto d = prepare(s);
+        const auto r = solve(d, s.speed);
+        ASSERT_TRUE(r.viscosityRounding);
+        const auto& rounding = *r.viscosityRounding;
+        EXPECT_TRUE(rounding.warning());
+        EXPECT_NEAR(rounding.baseError, 2 * viscosityPerMetre / kinematicViscosity - 1, 1e-12);
+        ASSERT_EQ(rounding.fineError.has_value(), refine);
+        if (refine)
+        {
+            EXPECT_NEAR(*rounding.fineError, viscosityPerMetre / kinematicViscosity - 1, 1e-12);
+        }
     }
 }
 
@@ -812,6 +854,7 @@ TEST(Solver, CancellationDoesNotPublishPartialResult)
     EXPECT_TRUE(result.pressure.empty());
     EXPECT_THROW(static_cast<void>(result.pressureRange(d)), std::invalid_argument);
     EXPECT_TRUE(result.forceHistory.empty());
+    EXPECT_FALSE(result.viscosityRounding);
     EXPECT_FALSE(result.liftCoefficient);
     EXPECT_FALSE(result.sideCoefficient);
     EXPECT_FALSE(result.liftToDrag);
@@ -964,6 +1007,7 @@ TEST(Refinement, PreservesFreeStreamAndHandlesCancellation)
     s.refine = true;
     auto d = prepare(s);
     const auto still = solve(d, 0);
+    EXPECT_FALSE(still.viscosityRounding);
     EXPECT_EQ(still.velocity.size(), d.nodeCount());
     EXPECT_EQ(still.pressure.size(), d.nodeCount());
     EXPECT_TRUE(trace(d, still.velocity, 0, still.pressure).empty());
@@ -980,6 +1024,7 @@ TEST(Refinement, PreservesFreeStreamAndHandlesCancellation)
     EXPECT_TRUE(cancelled.velocity.empty());
     EXPECT_TRUE(cancelled.pressure.empty());
     EXPECT_TRUE(cancelled.forceHistory.empty());
+    EXPECT_FALSE(cancelled.viscosityRounding);
 
     std::ranges::fill(d.solid, 0);
     std::ranges::fill(d.fine->solid, 0);
@@ -1102,6 +1147,8 @@ TEST_P(SphereGrid, DragWakeAndStationaryInterior)
     const auto d = prepare(s);
     const auto r = solve(d, s.speed);
     ASSERT_EQ(r.velocity.size(), d.solid.size());
+    ASSERT_TRUE(r.viscosityRounding);
+    EXPECT_FALSE(r.viscosityRounding->warning());
     ASSERT_EQ(r.pressure.size(), d.solid.size());
     EXPECT_GT(r.drag, 0);
     EXPECT_NEAR(r.lift, 0, 0.01 * r.drag);

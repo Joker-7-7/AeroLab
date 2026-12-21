@@ -334,6 +334,14 @@
         <translation>Толщина бруска всего %1 ячейки. Проверьте результат на более мелкой сетке.</translation>
     </message>
     <message>
+        <source>Rounding changed molecular viscosity by %1%. Try a higher grid resolution.</source>
+        <translation>Погрешность округления молекулярной вязкости составляет %1 %. Повысьте разрешение сетки.</translation>
+    </message>
+    <message>
+        <source>Rounding changed molecular viscosity by %1% on the base grid and %2% on the fine grid. Try a higher base resolution.</source>
+        <translation>Погрешность округления молекулярной вязкости составляет %1 % на базовой сетке и %2 % на сгущённой. Повысьте разрешение базовой сетки.</translation>
+    </message>
+    <message>
         <source>Mean drag shifted from %1 to %2 N across the averaging window. Check the force history.</source>
         <translation>Среднее сопротивление за две половины окна усреднения изменилось с %1 до %2 Н. Проверьте историю сил.</translation>
     </message>

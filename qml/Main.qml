@@ -706,6 +706,18 @@ ApplicationWindow {
                                 .arg(root.format(root.numbers.thinBoxCells, 2))
                         }
                         SimulationWarning {
+                            objectName: "viscosityRoundingWarning"
+                            visible: root.ready && root.numbers.baseViscosityError !== undefined
+                            text: {
+                                if (!visible) return ""
+                                const base = root.format(100 * root.numbers.baseViscosityError, 1)
+                                if (root.numbers.fineViscosityError === undefined)
+                                    return qsTr("Rounding changed molecular viscosity by %1%. Try a higher grid resolution.").arg(base)
+                                return qsTr("Rounding changed molecular viscosity by %1% on the base grid and %2% on the fine grid. Try a higher base resolution.")
+                                    .arg(base).arg(root.format(100 * root.numbers.fineViscosityError, 1))
+                            }
+                        }
+                        SimulationWarning {
                             objectName: "dragDriftWarning"
                             visible: root.ready && root.numbers.dragDriftWarning === true
                             text: qsTr("Mean drag shifted from %1 to %2 N across the averaging window. Check the force history.")

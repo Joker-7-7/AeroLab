@@ -413,6 +413,13 @@ Populations lattice::rescale(const Populations& f, float factor)
     return eq;
 }
 
+bool ViscosityRounding::warning() const
+{
+    // This heuristic flags a material change in an input parameter. Force accuracy needs a separate check.
+    constexpr double limit = 0.05;
+    return std::abs(baseError) > limit || (fineError && std::abs(*fineError) > limit);
+}
+
 bool Result::dragOscillationWarning() const
 {
     // The second difference cancels linear drift. Dividing by four gives the exact
@@ -542,9 +549,13 @@ Result solve(const Domain& d, double speed, std::stop_token stop, Progress repor
         {
             throw std::invalid_argument("InsufficientRelaxationPrecision");
         }
-        return tau;
+        // Compare molecular viscosities in lattice units before adding eddy viscosity.
+        const double target = static_cast<double>(inlet) * resolution / result.reynolds;
+        const double stored = (tau - 0.5) / 3;
+        return std::pair{tau, (stored - target) / target};
     };
-    const float tau = relaxation(d.resolution);
+    const auto [tau, baseError] = relaxation(d.resolution);
+    result.viscosityRounding = ViscosityRounding{baseError, std::nullopt};
     const double velocityUnit = speed / inlet;
     const double wallStepTime = dx / velocityUnit;
     const double forceUnit = airDensity * dx * dx * velocityUnit * velocityUnit;
@@ -558,7 +569,8 @@ Result solve(const Domain& d, double speed, std::stop_token stop, Progress repor
     std::optional<lattice::Coupling> coupling;
     if (d.fine)
     {
-        const float fineTau = relaxation(wallResolution);
+        const auto [fineTau, fineError] = relaxation(wallResolution);
+        result.viscosityRounding->fineError = fineError;
         fine.emplace(*d.fine, fineTau);
         coupling.emplace(d, *d.fine, tau, fineTau);
     }

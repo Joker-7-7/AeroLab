@@ -257,6 +257,14 @@ void FlowView::calculate(const flow::Settings& settings, std::stop_token stop)
         {
             values.insert("thinBoxCells", *d.thinBoxCells);
         }
+        if (r.viscosityRounding && r.viscosityRounding->warning())
+        {
+            values.insert("baseViscosityError", r.viscosityRounding->baseError);
+            if (r.viscosityRounding->fineError)
+            {
+                values.insert("fineViscosityError", *r.viscosityRounding->fineError);
+            }
+        }
         if (const auto drift = r.dragDrift())
         {
             values.insert("firstDragMean", drift->firstMean);

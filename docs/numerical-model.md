@@ -46,9 +46,18 @@ rest correction once per fluid node. Rounding after each wall link makes
 the result depend on visit order and can break mirror symmetry.
 
 For each active level, `solve` checks the stored `float` relaxation time
-before stepping. The molecular lattice viscosity is (τ − 0.5) / 3.
-If τ rounds to 0.5, `solve` throws `std::invalid_argument("InsufficientRelaxationPrecision")`.
-The base level has the smaller τ when local refinement is enabled.
+before stepping. If τ rounds to 0.5, `solve` throws
+`std::invalid_argument("InsufficientRelaxationPrecision")`. The base level
+has the smaller target τ when local refinement is enabled.
+
+`Result::viscosityRounding` records the signed relative error
+`(ν_stored − ν_target) / ν_target` for each active grid. In lattice units,
+`ν_stored = (τ − 0.5) / 3` and `ν_target = u_l N / Re`, where `u_l` is the
+solver's lattice inlet speed and `N` is that grid's cells per reference length.
+The comparison uses double precision and excludes the Smagorinsky contribution.
+The [warning](../README.md#grid-and-precision-checks) leaves the time stepping
+and reported physical Reynolds number unchanged. Zero speed and cancellation
+leave the diagnostic empty.
 
 The [grid checks](../README.md#grid-and-precision-checks) use face and edge
 neighbours from D3Q19 to test connectivity. Corner contact alone cannot
@@ -61,6 +70,7 @@ Use the following [core tests](../tests/FlowTests.cpp) as starting points.
 |---|---|---|
 | Geometry | Detect an inclined plate split across disconnected strips | `Geometry.DetectsDisconnectedPlatesOnTheWallGrid` |
 | Precision | Reject loss of molecular viscosity even with a finer wall grid | `Solver.RejectsRelaxationRoundedToHalfOnEitherGridMode` |
+| Precision | Detect partial loss of precision independently on each grid | `Solver.ReportsViscosityRoundingOnEachActiveGrid`, `Solver.ViscosityWarningChecksBothSignsAndBothLevels` |
 | Drag drift | Compare equal halves without startup samples | `Solver.DragDriftSeparatesMeanShiftFromNoiseAndStartup` |
 | Wall reflection | Mass balance and transferred momentum | `Solver.WallInterpolationConservesMassAndTransfersMomentum` |
 | Accumulation order | Mirroring the flow reverses only the corresponding transverse force | `Solver.MirroredFlowReversesOnlyTheCorrespondingTransverseForce` |

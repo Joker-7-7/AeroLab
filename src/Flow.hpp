@@ -131,6 +131,15 @@ struct DragDrift
     bool warning;
 };
 
+struct ViscosityRounding
+{
+    // Signed relative errors in molecular viscosity from storing tau as float. Positive means too high.
+    double baseError;
+    std::optional<double> fineError; // Only with local refinement.
+
+    [[nodiscard]] bool warning() const;
+};
+
 struct Result
 {
     double drag = 0;        // N, along incoming velocity
@@ -151,6 +160,8 @@ struct Result
     std::optional<double> liftToDrag; // ratio of mean forces, undefined at zero drag
     // One sample per wall step, including both substeps when the grid is refined.
     std::vector<ForceSample> forceHistory;
+    // Absent at zero speed and after cancellation.
+    std::optional<ViscosityRounding> viscosityRounding;
 
     // Check for large step-to-step oscillations using only the averaging window.
     bool dragOscillationWarning() const;
