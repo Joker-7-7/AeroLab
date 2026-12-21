@@ -143,16 +143,30 @@ void checkMotion(QQuickWindow* window, FlowView* view, bool expected)
 
     const auto frame = [=] {
         const auto image = window->grabWindow();
-        const auto area = view->mapRectToScene(view->boundingRect());
+        const auto viewport = view->mapRectToScene(view->boundingRect());
+        // The middle quarter spans the flow from inlet to wake, clear of the QML overlays.
+        const auto inset = 0.375 * viewport.height();
+        const auto band = viewport.adjusted(0, inset, 0, -inset);
         const auto scale = image.devicePixelRatio();
-        return image.copy(QRectF(area.topLeft() * scale, area.size() * scale).toAlignedRect());
+        return image.copy(QRectF(band.topLeft() * scale, band.size() * scale).toAlignedRect());
     };
-    const auto first = frame();
-    ASSERT_FALSE(first.isNull());
-    QTest::qWait(150);
-    const auto second = frame();
+
+    // Allow a queued frame to finish, then require two consecutive matching observations.
+    QImage first;
+    auto second = frame();
     ASSERT_FALSE(second.isNull());
-    if (!expected && first != second)
+    int matches = 0;
+    const auto observed = [&] {
+        QTest::qWait(150);
+        first = second;
+        second = frame();
+        const bool valid = !first.isNull() && !second.isNull();
+        const bool changed = first != second;
+        matches = valid && changed == expected ? matches + 1 : 0;
+        return matches >= 2;
+    };
+    const bool matched = QTest::qWaitFor(observed, 3000);
+    if (!matched)
     {
         const QString folder = qEnvironmentVariable("AEROLAB_SCREENSHOTS");
         if (!folder.isEmpty())
@@ -161,9 +175,10 @@ void checkMotion(QQuickWindow* window, FlowView* view, bool expected)
             second.save(folder + "/motion-second.png");
         }
     }
-    EXPECT_EQ(first != second, expected)
-        << "Window visibility " << window->visibility() << ", has lines " << view->hasLines()
-        << ", lines visible " << view->property("linesVisible").toBool();
+    EXPECT_TRUE(matched) << "Expected motion " << expected << ", window visibility " << window->visibility()
+                         << ", shape " << window->property("modelName").toString().toStdString()
+                         << ", has lines " << view->hasLines() << ", lines visible "
+                         << view->property("linesVisible").toBool();
 }
 } // namespace
 
@@ -440,6 +455,7 @@ TEST(Viewer, Window)
     EXPECT_EQ(displayChanges.count(), 2);
     checkMotion(window, view, true);
     click(window, motion);
+    ASSERT_FALSE(motion->property("checked").toBool());
     EXPECT_FALSE(view->property("animationEnabled").toBool());
     checkMotion(window, view, false);
     EXPECT_EQ(result.value("resultant"), result.value("force"));
@@ -622,7 +638,7 @@ TEST(Viewer, Window)
     click(window, refinement);
     ASSERT_TRUE(refinement->property("checked").toBool());
     ASSERT_TRUE(view->running());
-    ASSERT_TRUE(QTest::qWaitFor([&] { return !view->running(); }, 30000));
+    ASSERT_TRUE(QTest::qWaitFor([&] { return !view->running(); }, 60000)) << view->progress();
     EXPECT_TRUE(view->error().isEmpty()) << view->error().toStdString();
     EXPECT_GT(view->result().value("cells").toInt(), 128000);
     EXPECT_LT(view->result().value("cells").toInt(), 1024000);

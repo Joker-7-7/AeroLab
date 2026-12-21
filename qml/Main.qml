@@ -15,7 +15,7 @@ ApplicationWindow {
     title: "AeroLab · " + qsTr("Wind tunnel")
     locale: Qt.locale(preferences.locale === "en" ? "en_US" : "ru_RU")
     color: "#0d1520"
-    font.family: "Segoe UI"
+    font.family: Qt.platform.os === "windows" ? "Segoe UI" : Application.font.family
     font.pixelSize: 14
 
     Settings {
