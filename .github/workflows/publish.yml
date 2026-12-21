@@ -4,45 +4,13 @@ on:
   workflow_call:
 
 permissions:
-  actions: read
+  contents: write
 
 jobs:
-  approve:
-    name: Publish ${{ matrix.platform }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: macOS
-            environment: release-macos
-          - platform: Windows
-            environment: release-windows
-    environment: ${{ matrix.environment }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      # GitHub creates missing environments without any protection rules.
-      - name: Verify the deployment was approved
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_ENVIRONMENT: ${{ matrix.environment }}
-        run: |
-          reviews=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/approvals")
-          if ! jq -e --arg name "$RELEASE_ENVIRONMENT" '
-            any(.[] | select(.state == "approved") | .environments[]; (.name | ascii_downcase) == $name)
-          ' <<< "$reviews"; then
-            echo "::error::Missing approval for $RELEASE_ENVIRONMENT. Configure required reviewers in Settings > Environments."
-            exit 1
-          fi
-
   release:
     name: Publish GitHub release
-    needs: approve
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    permissions:
-      contents: write
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -60,5 +28,13 @@ jobs:
           unzip -tq "$archive"
           unzip -tq "$macos"
           sha256sum "$archive" "$portable" "$macos" > SHA256SUMS.txt
+
+          tag_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$GITHUB_REF_NAME" \
+            --jq 'select(.object.type == "tag") | .object.sha')
+          notes=(--generate-notes)
+          if [[ -n "$tag_sha" ]]; then
+            gh api "repos/$GITHUB_REPOSITORY/git/tags/$tag_sha" --jq '.message' > release-notes.md
+            notes=(--notes-file release-notes.md)
+          fi
           gh release create "$GITHUB_REF_NAME" "$archive" "$portable" "$macos" SHA256SUMS.txt \
-            --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --title "AeroLab $GITHUB_REF_NAME"
+            --repo "$GITHUB_REPOSITORY" --verify-tag "${notes[@]}" --title "AeroLab $GITHUB_REF_NAME"

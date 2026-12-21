@@ -52,6 +52,5 @@ jobs:
     needs: test
     if: github.event_name == 'push' && github.ref_type == 'tag' && !github.event.deleted
     permissions:
-      actions: read
       contents: write
     uses: ./.github/workflows/publish.yml

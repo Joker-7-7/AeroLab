@@ -107,9 +107,9 @@ The workflow runs the core and GUI tests on both platforms. Windows uses Mesa fo
 
 ### Publishing a release
 
-1. Before the first release, create `release-macos` and `release-windows` under **Settings → Environments** and configure **Required reviewers** for each. [Publish](.github/workflows/publish.yml) checks the run's approval history and stops if either approval is missing.
-2. Push a tag matching `vMAJOR.MINOR.PATCH`, for example `v0.2.0`. Only a version tag push starts publication. Manual runs produce the same packages without publishing.
-3. Once both platforms pass, open **Review deployments** in the Actions run and approve both environments before the artifacts expire. The workflow publishes all three packages and `SHA256SUMS.txt` in a single [GitHub release](https://github.com/Joker-7-7/AeroLab/releases).
+1. Update the project version in [CMakeLists.txt](CMakeLists.txt) and commit the change.
+2. Push an annotated tag matching `vMAJOR.MINOR.PATCH`, for example `v0.3.0`. Write the release notes in the tag message. For lightweight tags, GitHub generates the notes.
+3. Once both platforms pass, [Publish](.github/workflows/publish.yml) automatically uploads all three packages and `SHA256SUMS.txt` to a single [GitHub release](https://github.com/Joker-7-7/AeroLab/releases). Only a version tag push starts publication. Manual runs build the same packages without publishing.
 
 ## Numerical model
 
