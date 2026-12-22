@@ -1,5 +1,6 @@
 #pragma once
 
+#include "GridStudy.hpp"
 #include "Scene.hpp"
 #include <QQuickVTKItem.h>
 
@@ -16,6 +17,11 @@ class FlowView : public QQuickVTKItem
     Q_PROPERTY(bool stlResolutionWarning READ stlResolutionWarning NOTIFY statusChanged)
     Q_PROPERTY(QVariantMap result READ result NOTIFY statusChanged)
     Q_PROPERTY(bool hasLines READ hasLines NOTIFY statusChanged)
+    Q_PROPERTY(bool studying READ studying NOTIFY statusChanged)
+    Q_PROPERTY(int studyResolution READ studyResolution NOTIFY statusChanged)
+    Q_PROPERTY(int studyProgress READ studyProgress NOTIFY statusChanged)
+    Q_PROPERTY(QString studyError READ studyError NOTIFY statusChanged)
+    Q_PROPERTY(QVariantMap gridStudy READ gridStudy NOTIFY statusChanged)
 
     Q_PROPERTY(bool linesVisible MEMBER linesVisible_ NOTIFY displayChanged)
     Q_PROPERTY(LineColor lineColor MEMBER lineColor_ NOTIFY displayChanged)
@@ -50,6 +56,11 @@ class FlowView : public QQuickVTKItem
     bool stlResolutionWarning() const noexcept { return stlResolutionWarning_; }
     QVariantMap result() const { return result_; }
     bool hasLines() const noexcept { return snapshot_.hasLines(); }
+    bool studying() const noexcept { return studying_; }
+    int studyResolution() const noexcept { return studyResolution_; }
+    int studyProgress() const noexcept { return studyProgress_; }
+    QString studyError() const { return studyError_; }
+    [[nodiscard]] QVariantMap gridStudy() const;
 
     // Replaces the active run. Dimensions are in mm, speed in m/s and angles in degrees.
     // maxExtraWindows caps extensions in intervals of about one body length of travel.
@@ -60,6 +71,10 @@ class FlowView : public QQuickVTKItem
     // On-demand snapshot of the completed run in seconds and newtons. Empty without samples.
     [[nodiscard]] Q_INVOKABLE QVariantMap forceSeries() const;
     [[nodiscard]] Q_INVOKABLE bool saveForceHistory(const QUrl& file) const;
+    // Compare three increasing resolutions after a positive-speed run. Keep its scene and history.
+    Q_INVOKABLE void startGridStudy(const QList<int>& resolutions);
+    Q_INVOKABLE void cancelGridStudy();
+    [[nodiscard]] Q_INVOKABLE bool saveGridStudy(const QUrl& file) const;
     Q_INVOKABLE void advanceFlow(double seconds);
     Q_INVOKABLE void camera(int view);
 
@@ -75,6 +90,8 @@ class FlowView : public QQuickVTKItem
     [[nodiscard]] Display displayOptions() const noexcept;
     void present(Snapshot snapshot);
     void clearRun();
+    void clearStudy();
+    void post(std::stop_token stop, std::function<void()> update);
     void calculate(const flow::Settings& settings, std::stop_token stop);
 
     QThreadPool pool_;
@@ -95,4 +112,10 @@ class FlowView : public QQuickVTKItem
     QString error_;
     QVariantMap result_;
     std::vector<flow::ForceSample> forceHistory_;
+    std::optional<flow::GridStudyInput> studyInput_;
+    std::optional<flow::GridStudy> study_;
+    bool studying_ = false;
+    int studyResolution_ = 0;
+    int studyProgress_ = 0;
+    QString studyError_;
 };

@@ -10,6 +10,42 @@
 #include <limits>
 #include <utility>
 
+namespace
+{
+bool saveCsv(const QUrl& file, auto write)
+{
+    if (!file.isLocalFile())
+    {
+        return false;
+    }
+    QSaveFile output(file.toLocalFile());
+    if (!output.open(QIODevice::WriteOnly))
+    {
+        return false;
+    }
+    QTextStream csv(&output);
+    csv.setLocale(QLocale::c());
+    csv.setRealNumberPrecision(std::numeric_limits<double>::max_digits10);
+    write(csv);
+    csv.flush();
+    return csv.status() == QTextStream::Ok && output.commit();
+}
+
+QString sensitivityName(flow::GridSensitivity value)
+{
+    switch (value)
+    {
+    case flow::GridSensitivity::Low:
+        return QStringLiteral("low");
+    case flow::GridSensitivity::Moderate:
+        return QStringLiteral("moderate");
+    case flow::GridSensitivity::High:
+        return QStringLiteral("high");
+    }
+    Q_UNREACHABLE();
+}
+} // namespace
+
 FlowView::FlowView(QQuickItem* parent) : QQuickVTKItem(parent)
 {
     pool_.setMaxThreadCount(1);
@@ -97,11 +133,22 @@ void FlowView::clearRun()
 {
     cancellation_.request_stop();
     pool_.clear();
+    clearStudy();
+    studyInput_.reset();
     progress_ = 0;
     result_.clear();
     forceHistory_.clear();
     error_.clear();
     stlResolutionWarning_ = false;
+}
+
+void FlowView::clearStudy()
+{
+    study_.reset();
+    studying_ = false;
+    studyResolution_ = 0;
+    studyProgress_ = 0;
+    studyError_.clear();
 }
 
 void FlowView::cancel()
@@ -140,27 +187,174 @@ QVariantMap FlowView::forceSeries() const
 
 bool FlowView::saveForceHistory(const QUrl& file) const
 {
-    if (forceHistory_.empty() || !file.isLocalFile())
+    return !forceHistory_.empty() && saveCsv(file, [&](QTextStream& csv) {
+        csv << "sample,time_s,drag_N,side_force_N,lift_N,in_average\n";
+        int number = 0;
+        for (const auto& sample : forceHistory_)
+        {
+            csv << ++number << ',' << sample.time << ',' << sample.drag << ',' << sample.sideForce << ','
+                << sample.lift << ',' << int(sample.inAverage) << '\n';
+        }
+    });
+}
+
+void FlowView::startGridStudy(const QList<int>& resolutions)
+{
+    if (!studyInput_ || studying_)
+    {
+        return;
+    }
+    clearStudy();
+    if (resolutions.size() != 3)
+    {
+        studyError_ = "InvalidSettings";
+        emit statusChanged();
+        return;
+    }
+    const std::array grids{resolutions[0], resolutions[1], resolutions[2]};
+    cancellation_.request_stop();
+    cancellation_ = std::stop_source{};
+    studying_ = true;
+    pool_.start([this, grids, input = *studyInput_, stop = cancellation_.get_token()] {
+        try
+        {
+            const auto report = [this, stop](int resolution, int percent) {
+                post(stop, [this, resolution, percent] {
+                    studyResolution_ = resolution;
+                    studyProgress_ = percent;
+                });
+            };
+            if (const auto study = input.run(grids, stop, report))
+            {
+                post(stop, [this, study] {
+                    study_ = study;
+                    studyProgress_ = 100;
+                    studying_ = false;
+                });
+            }
+        }
+        catch (const std::exception& e)
+        {
+            post(stop, [this, error = QString::fromUtf8(e.what())] {
+                studyError_ = error;
+                studying_ = false;
+            });
+        }
+    });
+    emit statusChanged();
+}
+
+void FlowView::cancelGridStudy()
+{
+    if (studying_)
+    {
+        cancellation_.request_stop();
+        pool_.clear();
+        clearStudy();
+        emit statusChanged();
+    }
+}
+
+QVariantMap FlowView::gridStudy() const
+{
+    if (!study_)
+    {
+        return {};
+    }
+    QVariantList rows, reversed;
+    for (bool reversal : study_->nonMonotonic)
+    {
+        reversed.append(reversal);
+    }
+    for (size_t i = 0; i < study_->samples.size(); ++i)
+    {
+        const auto& row = study_->samples[i];
+        QVariantList loads;
+        for (size_t j = 0; j < row.forces.size(); ++j)
+        {
+            QVariantMap load{{"force", row.forces[j]}, {"coefficient", row.coefficients[j]}};
+            if (i)
+            {
+                const auto& change = study_->changes[i - 1][j];
+                load.insert("deltaForce", change.force);
+                load.insert("deltaCoefficient", change.coefficient);
+                load.insert("sensitivity", sensitivityName(change.sensitivity));
+                if (change.relative)
+                {
+                    load.insert("relative", *change.relative);
+                }
+            }
+            loads.append(load);
+        }
+        rows.append(QVariantMap{{"resolution", row.resolution},
+                                {"wallResolution", row.wallResolution},
+                                {"steps", row.steps},
+                                {"time", row.time},
+                                {"area", row.area},
+                                {"stable", row.stable},
+                                {"steady", row.steady},
+                                {"geometryWarning", row.geometryWarning},
+                                {"viscosityWarning", row.viscosityWarning},
+                                {"loads", loads}});
+    }
+    return {
+        {"rows", rows}, {"nonMonotonic", reversed}, {"sensitivity", sensitivityName(study_->sensitivity)}};
+}
+
+bool FlowView::saveGridStudy(const QUrl& file) const
+{
+    if (!study_)
     {
         return false;
     }
-    QSaveFile output(file.toLocalFile());
-    if (!output.open(QIODevice::WriteOnly))
-    {
-        return false;
-    }
-    QTextStream csv(&output);
-    csv.setLocale(QLocale::c());
-    csv.setRealNumberPrecision(std::numeric_limits<double>::max_digits10);
-    csv << "sample,time_s,drag_N,side_force_N,lift_N,in_average\n";
-    int number = 0;
-    for (const auto& sample : forceHistory_)
-    {
-        csv << ++number << ',' << sample.time << ',' << sample.drag << ',' << sample.sideForce << ','
-            << sample.lift << ',' << int(sample.inAverage) << '\n';
-    }
-    csv.flush();
-    return csv.status() == QTextStream::Ok && output.commit();
+    return saveCsv(file, [&](QTextStream& csv) {
+        csv << "base_cells_per_L,wall_cells_per_L,steps,time_s,projected_area_m2,"
+               "force_statistics_stable,"
+               "steady,geometry_warning,viscosity_warning,drag_N,lift_N,side_force_N,Cd,Cl,Cy,"
+               "abs_delta_drag_N,abs_delta_Cd,relative_Cd_pct,Cd_sensitivity,"
+               "abs_delta_lift_N,abs_delta_Cl,relative_Cl_pct,Cl_sensitivity,"
+               "abs_delta_side_N,abs_delta_Cy,relative_Cy_pct,Cy_sensitivity,"
+               "Cd_non_monotonic,Cl_non_monotonic,Cy_non_monotonic\n";
+        for (size_t i = 0; i < study_->samples.size(); ++i)
+        {
+            const auto& row = study_->samples[i];
+            csv << row.resolution << ',' << row.wallResolution << ',' << row.steps << ',' << row.time << ','
+                << row.area << ',' << int(row.stable) << ',' << int(row.steady) << ','
+                << int(row.geometryWarning) << ',' << int(row.viscosityWarning);
+            for (double force : row.forces)
+            {
+                csv << ',' << force;
+            }
+            for (double coefficient : row.coefficients)
+            {
+                csv << ',' << coefficient;
+            }
+            for (size_t j = 0; j < row.forces.size(); ++j)
+            {
+                if (i == 0)
+                {
+                    csv << ",,,,";
+                    continue;
+                }
+                const auto& change = study_->changes[i - 1][j];
+                csv << ',' << change.force << ',' << change.coefficient << ',';
+                if (change.relative)
+                {
+                    csv << 100 * *change.relative;
+                }
+                csv << ',' << sensitivityName(change.sensitivity);
+            }
+            for (bool reversed : study_->nonMonotonic)
+            {
+                csv << ',';
+                if (i + 1 == study_->samples.size())
+                {
+                    csv << int(reversed);
+                }
+            }
+            csv << '\n';
+        }
+    });
 }
 
 void FlowView::simulate(int shape, const QUrl& file, double xMm, double yMm, double zMm, double speed,
@@ -186,22 +380,24 @@ void FlowView::simulate(int shape, const QUrl& file, double xMm, double yMm, dou
     emit statusChanged();
 }
 
-void FlowView::calculate(const flow::Settings& settings, std::stop_token stop)
+void FlowView::post(std::stop_token stop, std::function<void()> update)
 {
     // Only the GUI thread mutates item state. A queued update from a cancelled
     // calculation must also be ignored if the next one has already started.
-    const auto post = [this, stop](auto fn) {
-        QMetaObject::invokeMethod(
-            this,
-            [this, stop, update = std::move(fn)]() mutable {
-                if (!stop.stop_requested())
-                {
-                    update();
-                    emit statusChanged();
-                }
-            },
-            Qt::QueuedConnection);
-    };
+    QMetaObject::invokeMethod(
+        this,
+        [this, stop, update = std::move(update)] {
+            if (!stop.stop_requested())
+            {
+                update();
+                emit statusChanged();
+            }
+        },
+        Qt::QueuedConnection);
+}
+
+void FlowView::calculate(const flow::Settings& settings, std::stop_token stop)
+{
     try
     {
         if (stop.stop_requested())
@@ -213,7 +409,7 @@ void FlowView::calculate(const flow::Settings& settings, std::stop_token stop)
         {
             return;
         }
-        post([this, surface = d.surface, speed = settings.speed, warning = d.stlResolutionWarning] {
+        post(stop, [this, surface = d.surface, speed = settings.speed, warning = d.stlResolutionWarning] {
             stlResolutionWarning_ = warning;
             present({surface, {}, speed > 0});
         });
@@ -222,7 +418,7 @@ void FlowView::calculate(const flow::Settings& settings, std::stop_token stop)
         };
         auto progress = [&](int percent, const std::vector<flow::Vec3>* preview) {
             auto lines = preview ? makeLines(*preview) : nullptr;
-            post([this, percent, lines, surface = d.surface] {
+            post(stop, [this, percent, lines, surface = d.surface] {
                 progress_ = percent;
                 if (lines)
                 {
@@ -306,17 +502,24 @@ void FlowView::calculate(const flow::Settings& settings, std::stop_token stop)
             values.insert("cpMin", *cpMin);
             values.insert("cpMax", *cpMax);
         }
-        post([this, state, values, history = std::move(r.forceHistory)]() mutable {
-            present(state);
-            result_ = values;
-            forceHistory_ = std::move(history);
-            progress_ = 100;
-            running_ = false;
-        });
+        std::optional<flow::GridStudyInput> input;
+        if (settings.speed > 0)
+        {
+            input.emplace(settings, d, r);
+        }
+        post(stop,
+             [this, state, values, input = std::move(input), history = std::move(r.forceHistory)]() mutable {
+                 present(state);
+                 result_ = values;
+                 forceHistory_ = std::move(history);
+                 studyInput_ = std::move(input);
+                 progress_ = 100;
+                 running_ = false;
+             });
     }
     catch (const std::exception& e)
     {
-        post([this, message = QString::fromUtf8(e.what())] {
+        post(stop, [this, message = QString::fromUtf8(e.what())] {
             present({});
             error_ = message;
             stlResolutionWarning_ = false;

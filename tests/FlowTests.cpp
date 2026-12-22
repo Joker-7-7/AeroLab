@@ -1,4 +1,5 @@
 #include "Flow.hpp"
+#include "GridStudy.hpp"
 #include "Lattice.hpp"
 #include "Refinement.hpp"
 #include "StlFixture.hpp"
@@ -1339,6 +1340,153 @@ TEST(Refinement, StreamlinesUseLocalValuesAndCannotCrossFineWalls)
     EXPECT_THROW(trace(d, velocity, 1, pressure), std::invalid_argument);
     velocity.resize(d.solid.size());
     EXPECT_THROW(trace(d, velocity, 1), std::invalid_argument);
+}
+
+TEST(GridStudy, ComparesAdjacentLoadsAndUsesAbsoluteBandsNearZero)
+{
+    std::array<GridSample, 3> samples{};
+    for (int i = 0; i < 3; ++i)
+    {
+        samples[i].resolution = samples[i].wallResolution = 10 + 4 * i;
+        samples[i].area = 1;
+    }
+    samples[0].coefficients = {1.1, 0.01, -0.8};
+    samples[1].coefficients = {1, 0, -1};
+    samples[2].coefficients = {1.02, -0.001, -1.05};
+    samples[1].forces = {20, 0, -20};
+    samples[2].forces = {20.4, -0.02, -21};
+    const auto study = compareGrids(samples);
+    ASSERT_TRUE(study.changes[0][0].relative);
+    EXPECT_NEAR(*study.changes[0][0].relative, 0.1 / 1.1, 1e-12);
+    EXPECT_EQ(study.changes[0][0].sensitivity, GridSensitivity::High);
+    const auto& changes = study.changes[1];
+    EXPECT_EQ(study.sensitivity, GridSensitivity::Moderate);
+    EXPECT_EQ(changes[0].sensitivity, GridSensitivity::Moderate);
+    EXPECT_TRUE(study.nonMonotonic[0]);
+    EXPECT_FALSE(study.nonMonotonic[1]);
+    EXPECT_FALSE(study.nonMonotonic[2]);
+    EXPECT_FALSE(changes[1].relative);
+    EXPECT_DOUBLE_EQ(changes[1].coefficient, 0.001);
+    EXPECT_DOUBLE_EQ(changes[1].force, 0.02);
+    EXPECT_EQ(changes[1].sensitivity, GridSensitivity::Low);
+    ASSERT_TRUE(changes[2].relative);
+    EXPECT_NEAR(*changes[2].relative, 0.05, 1e-12);
+    EXPECT_EQ(changes[2].sensitivity, GridSensitivity::Moderate);
+
+    samples[2].coefficients = {1.019, 0.005, -1.01};
+    EXPECT_EQ(compareGrids(samples).changes[1][1].sensitivity, GridSensitivity::Moderate);
+    samples[2].coefficients[1] = -0.0051;
+    EXPECT_EQ(compareGrids(samples).sensitivity, GridSensitivity::High);
+    samples[2].coefficients[1] = 0;
+    EXPECT_EQ(compareGrids(samples).sensitivity, GridSensitivity::Low);
+    samples[2].coefficients[0] = std::numeric_limits<double>::quiet_NaN();
+    EXPECT_THROW(static_cast<void>(compareGrids(samples)), std::runtime_error);
+    samples[1].wallResolution *= 2;
+    EXPECT_THROW(static_cast<void>(compareGrids(samples)), std::invalid_argument);
+}
+
+TEST(GridStudy, ReusesCompletedRunAndPreservesGridModeAndDuration)
+{
+    Settings s;
+    s.shape = Shape::Box;
+    s.azimuth = 25;
+    s.elevation = 15;
+    s.resolution = 7;
+    s.maxExtraWindows = 1;
+    for (bool refine : {false, true})
+    {
+        SCOPED_TRACE(refine);
+        s.refine = refine;
+        const auto d = prepare(s);
+        const auto r = solve(d, s.speed, {}, {}, s.maxExtraWindows);
+        const GridStudyInput input(s, d, r);
+        std::vector<int> started;
+        const auto study = input.run({6, 7, 8}, {}, [&](int resolution, int percent) {
+            if (!percent)
+            {
+                started.push_back(resolution);
+            }
+        });
+        ASSERT_TRUE(study);
+        EXPECT_EQ(started, (std::vector<int>{6, 8}));
+        EXPECT_EQ(study->samples[1].forces, (std::array{r.drag, r.lift, r.sideForce}));
+        EXPECT_EQ(study->samples[1].coefficients,
+                  (std::array{r.coefficient, *r.liftCoefficient, *r.sideCoefficient}));
+        EXPECT_EQ(study->samples[1].stable, r.convergence->forceStatisticsStable());
+        EXPECT_EQ(study->samples[1].steady, r.convergence->steady());
+        EXPECT_DOUBLE_EQ(study->samples[1].time, r.forceHistory.back().time);
+        for (int i = 0; i < 3; ++i)
+        {
+            const auto& row = study->samples[i];
+            EXPECT_EQ(row.resolution, 6 + i);
+            EXPECT_EQ(row.wallResolution, (6 + i) * (refine ? 2 : 1));
+            const int nominal = static_cast<int>(std::ceil(6.0 * (6 + i) / 0.055));
+            EXPECT_EQ(row.steps, nominal + nominal / 6);
+            for (size_t j = 0; j < row.forces.size(); ++j)
+            {
+                EXPECT_NEAR(row.forces[j], row.coefficients[j] * r.dynamicPressure * d.area, 1e-10);
+            }
+        }
+    }
+}
+
+TEST(GridStudy, RejectsInvalidInputAndDiscardsCancelledSeries)
+{
+    Settings s;
+    s.resolution = 6;
+    const auto d = prepare(s);
+    EXPECT_THROW(GridStudyInput(s, d, solve(d, 0)), std::invalid_argument);
+    const GridStudyInput input(s, d, solve(d, s.speed));
+    for (auto grids : {std::array{6, 6, 8}, std::array{8, 7, 6}, std::array{5, 6, 7}, std::array{6, 7, 25}})
+    {
+        EXPECT_THROW(static_cast<void>(input.run(grids)), std::invalid_argument);
+    }
+    std::stop_source stop;
+    int last = 0;
+    const auto report = [&](int resolution, int percent) {
+        EXPECT_EQ(resolution, 7);
+        last = percent;
+        if (percent == 5)
+        {
+            stop.request_stop();
+        }
+    };
+    EXPECT_FALSE(input.run({6, 7, 8}, stop.get_token(), report));
+    EXPECT_EQ(last, 5);
+    EXPECT_FALSE(input.run({6, 7, 8}, stop.get_token()));
+}
+
+TEST(GridStudy, RejectsChangedStlBetweenResolutions)
+{
+    const StlFile file;
+    const auto write = [&](double width) {
+        std::ofstream out(file.path);
+        out << "solid block\n";
+        writeBlock(out, {-width, -500, -300}, {width, 500, 300});
+        out << "endsolid block\n";
+    };
+    write(400);
+    Settings s{.shape = Shape::Stl, .stlPath = file.path, .resolution = 6};
+    const auto d = prepare(s);
+    const GridStudyInput input(s, d, solve(d, s.speed));
+    std::stop_source stop;
+    EXPECT_FALSE(input.run({6, 7, 8}, stop.get_token(), [&](int, int percent) {
+        if (percent > 0) // The unchanged STL must make it through preparation.
+        {
+            stop.request_stop();
+        }
+    }));
+    EXPECT_TRUE(stop.stop_requested());
+    write(300); // Unchanged frontal area.
+    try
+    {
+        static_cast<void>(input.run({6, 7, 8}));
+        FAIL() << "Compared different geometries";
+    }
+    catch (const std::runtime_error& error)
+    {
+        EXPECT_STREQ(error.what(), "StudyModelChanged");
+    }
 }
 
 class SphereGrid : public ::testing::TestWithParam<int>

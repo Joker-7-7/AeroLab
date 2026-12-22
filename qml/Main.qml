@@ -110,6 +110,19 @@ ApplicationWindow {
         title: qsTr("Save force history")
         text: qsTr("Could not save the force history. Check that the file is writable.")
     }
+    FileDialog {
+        id: gridFile
+        title: qsTr("Save grid comparison")
+        fileMode: FileDialog.SaveFile
+        nameFilters: ["CSV (*.csv)"]
+        defaultSuffix: "csv"
+        onAccepted: if (!view.saveGridStudy(selectedFile)) gridSaveError.open()
+    }
+    MessageDialog {
+        id: gridSaveError
+        title: qsTr("Save grid comparison")
+        text: qsTr("Could not save the grid comparison. Check that the file is writable.")
+    }
 
     component Rule: Rectangle {
         Layout.fillWidth: true
@@ -324,6 +337,21 @@ ApplicationWindow {
                     font.pixelSize: 15
                 }
                 Item { Layout.fillWidth: true }
+                Action {
+                    id: compareButton
+                    objectName: "compareGrids"
+                    text: qsTr("Compare grids")
+                    enabled: root.ready && root.numbers.steps > 0
+                    opacity: enabled ? 1 : 0.48
+                    onClicked: {
+                        if (!view.gridStudy.rows) view.startGridStudy(root.resolutions)
+                        gridDialog.open()
+                    }
+                    onEnabledChanged: if (!enabled) gridDialog.close()
+                    ToolTip.visible: hovered && enabled
+                    ToolTip.delay: 500
+                    ToolTip.text: qsTr("Reuse this run and compute the other two resolutions with the same settings.")
+                }
                 Action {
                     id: historyButton
                     objectName: "showForceHistory"
@@ -684,7 +712,7 @@ ApplicationWindow {
                         resultantVisible: resultant.checked
                         FrameAnimation {
                             running: view.hasLines && view.linesVisible && view.animationEnabled && view.visible
-                                     && root.visible && root.visibility !== Window.Minimized && !historyPlot.visible
+                                     && root.visible && root.visibility !== Window.Minimized && !historyPlot.visible && !gridDialog.visible
                             onTriggered: view.advanceFlow(frameTime)
                         }
                     }
@@ -1059,6 +1087,123 @@ ApplicationWindow {
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+
+    Dialog {
+        id: gridDialog
+        anchors.centerIn: parent
+        modal: true
+        width: Math.min(960, root.width - 48)
+        height: report.visible ? Math.min(640, root.height - 40) : 322
+        padding: 22
+        closePolicy: Popup.CloseOnEscape
+        onClosed: view.cancelGridStudy()
+        background: Rectangle { radius: 13; color: "#182535"; border.color: "#3f5166" }
+        contentItem: ColumnLayout {
+            spacing: 12
+            RowLayout {
+                Layout.fillWidth: true
+                Label {
+                    objectName: "gridStudyTitle"
+                    text: qsTr("Grid sensitivity")
+                    font.pixelSize: 21
+                    font.weight: Font.DemiBold
+                    color: "#edf6ff"
+                }
+                Label {
+                    Layout.fillWidth: true
+                    horizontalAlignment: Text.AlignRight
+                    elide: Text.ElideMiddle
+                    text: root.modelName + "   ·   " + root.format(speed.value, 1) + " " + qsTr("m/s")
+                        + (refinement.checked ? "   ·   " + qsTr("Local refinement ×2") : "")
+                    color: "#b9cbdf"
+                    textFormat: Text.PlainText
+                }
+            }
+            GridReport {
+                id: report
+                objectName: "gridReport"
+                visible: !!study.rows
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                study: view.gridStudy
+                numberLocale: root.locale
+            }
+            ColumnLayout {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                visible: !report.visible
+                spacing: 12
+                Item { Layout.fillHeight: true }
+                RowLayout {
+                    spacing: 10
+                    Repeater {
+                        model: root.resolutions
+                        Rectangle {
+                            required property int modelData
+                            readonly property bool cached: modelData === root.resolutions[root.quality]
+                            readonly property bool current: modelData === view.studyResolution
+                            Layout.fillWidth: true
+                            Layout.preferredWidth: 1
+                            implicitHeight: 55
+                            radius: 7
+                            color: current ? "#194547" : "#101c2a"
+                            border.color: current ? "#56dfcb" : "#304055"
+                            Label {
+                                anchors.centerIn: parent
+                                color: parent.current ? "#77ebda" : "#c2d0e0"
+                                text: "N = " + parent.modelData + "   ·   " +
+                                    (parent.cached ? qsTr("Current result")
+                                     : parent.current ? (view.studyError ? qsTr("Error") : qsTr("Running %1%").arg(view.studyProgress))
+                                     : parent.modelData < view.studyResolution ? qsTr("Ready") : qsTr("Waiting"))
+                            }
+                        }
+                    }
+                }
+                ProgressBar {
+                    id: gridProgress
+                    Layout.fillWidth: true
+                    visible: view.studying
+                    value: view.studyProgress / 100
+                    background: Rectangle { implicitHeight: 5; radius: 3; color: "#31445c" }
+                    contentItem: Item {
+                        Rectangle { width: parent.width * gridProgress.position; height: parent.height; radius: 3; color: "#56dfcb" }
+                    }
+                }
+                Label {
+                    Layout.fillWidth: true
+                    visible: view.studying
+                    wrapMode: Text.Wrap
+                    color: "#b9cbdf"
+                    text: qsTr("Progress is shown for the active grid. Cancelling leaves the original simulation and force history intact.")
+                }
+                FlowError {
+                    Layout.fillWidth: true
+                    visible: !!view.studyError
+                    code: view.studyError
+                    wrapMode: Text.Wrap
+                    color: "#fac674"
+                }
+                Item { Layout.fillHeight: true }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Action {
+                    objectName: "saveGridStudy"
+                    visible: report.visible
+                    enabled: report.visible
+                    text: qsTr("Export CSV")
+                    onClicked: gridFile.open()
+                }
+                Item { Layout.fillWidth: true }
+                Action {
+                    objectName: "closeGridStudy"
+                    text: view.studying ? qsTr("Cancel comparison") : qsTr("Close")
+                    filled: true
+                    onClicked: gridDialog.close()
                 }
             }
         }

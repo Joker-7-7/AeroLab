@@ -1,0 +1,157 @@
+#include "GridStudy.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <stdexcept>
+
+namespace flow
+{
+namespace
+{
+GridSample gridSample(const Domain& d, const Result& r)
+{
+    if (!r.convergence || !r.liftCoefficient || !r.sideCoefficient || r.forceHistory.empty())
+    {
+        throw std::invalid_argument("InvalidSettings");
+    }
+    return {.resolution = d.resolution,
+            .wallResolution = d.fine ? d.fine->resolution : d.resolution,
+            .steps = r.steps,
+            .time = r.forceHistory.back().time,
+            .area = d.area,
+            .forces = {r.drag, r.lift, r.sideForce},
+            .coefficients = {r.coefficient, *r.liftCoefficient, *r.sideCoefficient},
+            .stable = r.convergence->forceStatisticsStable(),
+            .steady = r.convergence->steady(),
+            .geometryWarning = d.stlResolutionWarning || d.thinBoxCells.has_value(),
+            .viscosityWarning = r.viscosityRounding && r.viscosityRounding->warning()};
+}
+} // namespace
+
+GridStudy compareGrids(const std::array<GridSample, 3>& samples)
+{
+    // Below 0.1, use absolute bands of 0.002 and 0.005 so tiny transverse loads
+    // cannot dominate the assessment through division by a near-zero coefficient.
+    constexpr double minimumScale = 0.1, low = 0.02, high = 0.05;
+    GridStudy study{samples};
+    const int ratio = samples.front().wallResolution == samples.front().resolution ? 1 : 2;
+    for (size_t i = 0; i < samples.size(); ++i)
+    {
+        const auto& row = samples[i];
+        if (row.resolution < 6 || row.resolution > 24 || row.wallResolution != ratio * row.resolution ||
+            (i && row.resolution <= samples[i - 1].resolution) || !(row.area > 0) ||
+            !std::isfinite(row.area) || row.area != samples.front().area)
+        {
+            throw std::invalid_argument("InvalidSettings");
+        }
+        for (size_t j = 0; j < row.coefficients.size(); ++j)
+        {
+            const double value = row.coefficients[j];
+            if (!std::isfinite(value) || !std::isfinite(row.forces[j]))
+            {
+                throw std::runtime_error("UnstableFlow");
+            }
+            if (!i)
+            {
+                continue;
+            }
+            const auto& previous = samples[i - 1];
+            const double base = previous.coefficients[j];
+            const double scale = std::max(std::abs(base), minimumScale);
+            auto& change = study.changes[i - 1][j];
+            change.force = std::abs(row.forces[j] - previous.forces[j]);
+            change.coefficient = std::abs(value - base);
+            if (std::abs(base) >= minimumScale)
+            {
+                change.relative = change.coefficient / std::abs(base);
+            }
+            if (value < base - high * scale || value > base + high * scale)
+            {
+                change.sensitivity = GridSensitivity::High;
+            }
+            else if (value <= base - low * scale || value >= base + low * scale)
+            {
+                change.sensitivity = GridSensitivity::Moderate;
+            }
+            if (i == samples.size() - 1)
+            {
+                study.sensitivity = std::max(study.sensitivity, change.sensitivity);
+                const double first = base - samples[0].coefficients[j];
+                // Ignore reversals smaller than the absolute low band on either interval.
+                study.nonMonotonic[j] = std::abs(first) >= low * minimumScale &&
+                                        change.coefficient >= low * minimumScale &&
+                                        ((first < 0) != (value < base));
+            }
+        }
+    }
+    return study;
+}
+
+GridStudyInput::GridStudyInput(const Settings& settings, const Domain& domain, const Result& result)
+    : settings_(settings), surface_(domain.surface), original_(gridSample(domain, result))
+{
+    if (!surface_ || !(settings.speed > 0) || settings.resolution != domain.resolution ||
+        settings.refine != domain.fine.has_value())
+    {
+        throw std::invalid_argument("InvalidSettings");
+    }
+}
+
+std::optional<GridStudy> GridStudyInput::run(std::array<int, 3> resolutions, std::stop_token stop,
+                                             Progress report) const
+{
+    if (resolutions.front() < 6 || resolutions.back() > 24 || resolutions[0] >= resolutions[1] ||
+        resolutions[1] >= resolutions[2])
+    {
+        throw std::invalid_argument("InvalidSettings");
+    }
+    auto settings = settings_;
+    std::array<GridSample, 3> samples;
+    for (size_t i = 0; i < resolutions.size(); ++i)
+    {
+        if (stop.stop_requested())
+        {
+            return std::nullopt;
+        }
+        settings.resolution = resolutions[i];
+        if (settings.resolution == original_.resolution)
+        {
+            samples[i] = original_;
+            continue;
+        }
+        if (report)
+        {
+            report(settings.resolution, 0);
+            if (stop.stop_requested())
+            {
+                return std::nullopt;
+            }
+        }
+        const auto d = prepare(settings);
+        if (stop.stop_requested())
+        {
+            return std::nullopt;
+        }
+        // prepare reopens STL files. Reject a changed mesh even if its projected area is identical.
+        if (settings.shape == Shape::Stl &&
+            (d.surface->triangles != surface_->triangles ||
+             !std::ranges::equal(d.surface->vertices, surface_->vertices,
+                                 [](Vec3 a, Vec3 b) { return a.x == b.x && a.y == b.y && a.z == b.z; })))
+        {
+            throw std::runtime_error("StudyModelChanged");
+        }
+        flow::Progress progress;
+        if (report)
+        {
+            progress = [&](int percent, const auto*) { report(settings.resolution, percent); };
+        }
+        const auto r = solve(d, settings.speed, stop, progress, settings.maxExtraWindows);
+        if (stop.stop_requested())
+        {
+            return std::nullopt;
+        }
+        samples[i] = gridSample(d, r);
+    }
+    return compareGrids(samples);
+}
+} // namespace flow

@@ -32,6 +32,10 @@
         <translation>В STL есть разрывы или неманифолдные рёбра. Нужна замкнутая модель.</translation>
     </message>
     <message>
+        <source>The STL geometry changed. Run the simulation again before comparing grids.</source>
+        <translation>Геометрия STL изменилась. Перед сравнением сеток повторите основной расчёт.</translation>
+    </message>
+    <message>
         <source>Unknown shape.</source>
         <translation>Неизвестный тип объекта.</translation>
     </message>
@@ -128,6 +132,89 @@
     </message>
 </context>
 <context>
+    <name>GridReport</name>
+    <message>
+        <source>Drag</source>
+        <translation>Сопротивление</translation>
+    </message>
+    <message>
+        <source>Lift</source>
+        <translation>Подъёмная сила</translation>
+    </message>
+    <message>
+        <source>Side force</source>
+        <translation>Боковая сила</translation>
+    </message>
+    <message>
+        <source>Force statistics are still changing. Run length may affect the differences.</source>
+        <translation>Статистика сил ещё меняется. На разницу между сетками может влиять длительность расчёта.</translation>
+    </message>
+    <message>
+        <source>Non-monotonic trend in %1</source>
+        <translation>Немонотонное изменение %1</translation>
+    </message>
+    <message>
+        <source>Under-resolved geometry</source>
+        <translation>Сетка не передаёт часть геометрии</translation>
+    </message>
+    <message>
+        <source>Viscosity rounding warning</source>
+        <translation>Возможно искажение вязкости при округлении</translation>
+    </message>
+    <message>
+        <source>High sensitivity</source>
+        <translation>Высокая чувствительность</translation>
+    </message>
+    <message>
+        <source>Moderate sensitivity</source>
+        <translation>Умеренная чувствительность</translation>
+    </message>
+    <message>
+        <source>Inconclusive comparison</source>
+        <translation>Оценка ненадёжна</translation>
+    </message>
+    <message>
+        <source>Low sensitivity</source>
+        <translation>Низкая чувствительность</translation>
+    </message>
+    <message>
+        <source>Largest change from N = %1 to %2</source>
+        <translation>По наибольшему изменению при N = %1 → %2</translation>
+    </message>
+    <message>
+        <source>Projected area %1 m²</source>
+        <translation>Площадь проекции %1 м²</translation>
+    </message>
+    <message>
+        <source>Grid / steps</source>
+        <translation>Сетка / шаги</translation>
+    </message>
+    <message>
+        <source>Force statistics</source>
+        <translation>Статистика сил</translation>
+    </message>
+    <message>
+        <source>N</source>
+        <translation>Н</translation>
+    </message>
+    <message>
+        <source>Steady flow</source>
+        <translation>Поток стационарен</translation>
+    </message>
+    <message>
+        <source>Stable</source>
+        <translation>Стабильна</translation>
+    </message>
+    <message>
+        <source>Changing</source>
+        <translation>Меняется</translation>
+    </message>
+    <message>
+        <source>N is the base resolution. Each plot has its own scale. Changes are absolute and refer to the preceding grid. Bands are &lt;2%, 2–5% and &gt;5%. For |C| &lt; 0.1, use ΔC limits of 0.002 and 0.005 instead of percentages.</source>
+        <translation>N — базовое разрешение. У графиков разные масштабы. Изменения даны по модулю относительно предыдущей сетки. Диапазоны чувствительности &lt;2%, 2–5% и &gt;5%. При |C| &lt; 0,1 вместо процентов действуют пороги ΔC 0,002 и 0,005.</translation>
+    </message>
+</context>
+<context>
     <name>Main</name>
     <message>
         <source>Wind tunnel</source>
@@ -178,8 +265,24 @@
         <translation>Не удалось сохранить историю сил. Проверьте, доступен ли файл для записи.</translation>
     </message>
     <message>
+        <source>Save grid comparison</source>
+        <translation>Сохранить сравнение сеток</translation>
+    </message>
+    <message>
+        <source>Could not save the grid comparison. Check that the file is writable.</source>
+        <translation>Не удалось сохранить сравнение сеток. Проверьте права на запись.</translation>
+    </message>
+    <message>
         <source>mm</source>
         <translation>мм</translation>
+    </message>
+    <message>
+        <source>Compare grids</source>
+        <translation>Сравнить сетки</translation>
+    </message>
+    <message>
+        <source>Reuse this run and compute the other two resolutions with the same settings.</source>
+        <translation>Использовать текущий результат и рассчитать две другие сетки с теми же параметрами.</translation>
     </message>
     <message>
         <source>Force history</source>
@@ -452,6 +555,30 @@
     <message>
         <source>Lift-to-drag ratio</source>
         <translation>Качество L/D</translation>
+    </message>
+    <message>
+        <source>Grid sensitivity</source>
+        <translation>Чувствительность к сетке</translation>
+    </message>
+    <message>
+        <source>Current result</source>
+        <translation>Текущий результат</translation>
+    </message>
+    <message>
+        <source>Waiting</source>
+        <translation>Ожидание</translation>
+    </message>
+    <message>
+        <source>Progress is shown for the active grid. Cancelling leaves the original simulation and force history intact.</source>
+        <translation>Показан прогресс расчёта на активной сетке. При отмене исходный результат и история сил сохранятся.</translation>
+    </message>
+    <message>
+        <source>Export CSV</source>
+        <translation>Экспорт в CSV</translation>
+    </message>
+    <message>
+        <source>Cancel comparison</source>
+        <translation>Отменить сравнение</translation>
     </message>
     <message>
         <source>Value / limit   ·   3 windows of %1 steps   ·   Coefficients use projected area   ·   %2 of %3 steps</source>

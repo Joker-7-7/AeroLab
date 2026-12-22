@@ -10,9 +10,11 @@ requires VTK.
 | [Flow.hpp](../src/Flow.hpp) | Simulation inputs, grids, fields, derived results and the synchronous API |
 | [Geometry.cpp](../src/Geometry.cpp) | Validate settings, build the surface and grid masks, resolve wall intersections and compute projected area |
 | [Solver.cpp](../src/Solver.cpp), [Lattice.hpp](../src/Lattice.hpp) | Advance the flow, accumulate forces, extract fields and calculate result statistics |
+| [GridStudy.cpp](../src/GridStudy.cpp) | Reuse a completed case, run additional grids sequentially and compare mean loads |
 | [Refinement.cpp](../src/Refinement.cpp) | Transfer populations between the base and fine grids |
 | [Streamlines.cpp](../src/Streamlines.cpp) | Sample fields and trace streamlines |
-| [FlowView.cpp](../src/FlowView.cpp) | Adapt QML inputs, schedule and cancel work, publish results and export force history |
+| [FlowView.cpp](../src/FlowView.cpp) | Adapt QML inputs, schedule and cancel work, publish results and export CSV files |
+| [GridReport.qml](../qml/GridReport.qml) | Plot coefficients, display force changes and surface warnings for a completed comparison |
 | [ForceChart.qml](../qml/ForceChart.qml) | Plot a snapshot of the completed force history and select visible samples and components |
 | [Scene.cpp](../src/Scene.cpp) | Own the VTK rendering state, apply display options and control the camera |
 | [Main.cpp](../src/Main.cpp), [Main.qml](../qml/Main.qml) | Start Qt, register the view and compose the interface |
@@ -42,6 +44,19 @@ Closing the plot releases this copy. The solver owns the drift diagnostic
 and the [time convergence checks](numerical-model.md#time-convergence).
 The view passes the selected extension budget with the run settings and
 publishes the final measurements, limits and stopping status together.
+
+## Comparing grids
+
+After a positive-speed solve the view keeps a [GridStudyInput](../src/GridStudy.hpp)
+with the original settings, a scalar summary and a shared immutable surface.
+The same worker pool runs the comparison with a new stop token. Each
+additional solve releases its domain and fields before the next one starts.
+The worker reports progress for the active grid and posts only the complete
+comparison. It never replaces the scene or the original force history.
+
+The GUI holds the [grid comparison](numerical-model.md#comparing-grids)
+until the next simulation. Cancelling a comparison invalidates its queued
+updates. Replacing the main run also discards the input and comparison.
 
 ## Display options
 

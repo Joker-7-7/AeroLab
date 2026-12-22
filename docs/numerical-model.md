@@ -76,6 +76,27 @@ The last 2W steps of the completed run define the reported force means,
 drag fluctuation and `inAverage` flags. The older window used for comparison
 does not enter those loads.
 
+## Comparing grids
+
+[GridStudyInput](../src/GridStudy.hpp) varies only the base resolution.
+The completed run supplies one sample. Each additional grid uses the
+same geometry, velocity, angles, refinement mode and extension budget.
+STL preparation reopens the file, so a change to the normalized vertices
+or triangle indices invalidates the comparison. The projected area is
+independent of resolution and must agree across the series.
+
+For each component and adjacent pair, calculate |ΔF| in newtons and |ΔC|
+in projected-area coefficient units. When the preceding coefficient is
+large enough, the relative change is |ΔC| / |C_previous|. The
+[sensitivity bands](../README.md#comparing-grids) use a denominator floor
+near zero to avoid unstable percentages. A reversal requires opposite
+signed changes, both at least as large as the absolute low-band boundary.
+
+The force means retain the [time windows](#time-convergence) of the
+individual solves. Statistical stability and steady flow are separate
+diagnostics. No order of accuracy or extrapolated continuum value is
+inferred from the three samples.
+
 ## Precision and regression checks
 
 [Lattice populations](../src/Lattice.hpp) use `float`. Wall impulse and
@@ -111,6 +132,8 @@ Use the following [core tests](../tests/FlowTests.cpp) as starting points.
 | Precision | Detect partial loss of precision independently on each grid | `Solver.ReportsViscosityRoundingOnEachActiveGrid`, `Solver.ViscosityWarningChecksBothSignsAndBothLevels` |
 | Drag drift | Compare equal halves without startup samples | `Solver.DragDriftSeparatesMeanShiftFromNoiseAndStartup` |
 | Time convergence | Preserve the ramp, shift the averaging window and compare loads on both grids | `Solver.AdaptiveRunPreservesStartupAndMovesTheAveragingWindow` |
+| Grid sensitivity | Compare adjacent loads, test near-zero bands and detect reversals | `GridStudy.ComparesAdjacentLoadsAndUsesAbsoluteBandsNearZero` |
+| Grid series | Reuse one run, preserve the grid mode, cancel and detect an edited STL | `GridStudy.ReusesCompletedRunAndPreservesGridModeAndDuration`, `GridStudy.RejectsInvalidInputAndDiscardsCancelledSeries`, `GridStudy.RejectsChangedStlBetweenResolutions` |
 | Automatic extension | Stop at a synchronized checkpoint or cancel without publishing partial fields | `Solver.LaminarSphereStopsBetweenTheNominalRunAndTheStepLimit`, `Solver.CanCancelDuringAnExtension` |
 | Wall reflection | Mass balance and transferred momentum | `Solver.WallInterpolationConservesMassAndTransfersMomentum` |
 | Accumulation order | Mirroring the flow reverses only the corresponding transverse force | `Solver.MirroredFlowReversesOnlyTheCorrespondingTransverseForce` |

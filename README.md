@@ -34,6 +34,7 @@ Use **Русский** or **English** in the top bar to switch the interface lan
 10. Under **Grid resolution**, enable **Local refinement ×2** to halve the cell size around the model, inside channels and in the near wake. Fast, Medium and Fine then resolve 20, 28 and 40 cells per model length near the body. The option is off by default. It takes more time and memory than the same preset with a uniform grid.
 11. Under **Run length**, choose **Fixed** for the original duration or **Auto ×2** or **Auto ×4** to allow more time for the flow to settle. The multiplier sets an upper limit. See [time convergence](#time-convergence).
 12. After a run, open **Force history** to plot the three forces over time. Click **CSV** to save the same samples. Starting a new run or cancelling clears the history and closes the plot. At zero speed there are no samples, so both buttons stay disabled.
+13. Click **Compare grids** after a positive-speed run to check [sensitivity to resolution](#comparing-grids). This starts two additional solves and can take considerably longer than a Fast run.
 
 ### Grid and precision checks
 
@@ -60,6 +61,24 @@ Open **Force history** to see the [measurements](docs/numerical-model.md#time-co
 - **Step limit reached** means the automatic run ended with at least one check still failing. The history, fields and averages remain available. Unsteady flow can have repeatable force statistics without reaching a steady state.
 
 These are heuristic checks over a short interval. Slower transients and periodic motion can escape detection. Check the force history and compare grid resolutions separately.
+
+### Comparing grids
+
+**Compare grids** reuses the completed result and runs the other two presets in sequence. Base resolution N is 10, 14 or 20 cells per model length. With **Local refinement ×2** enabled, all three runs use twice that resolution at the wall. Each uses the current run length setting. Automatic runs can stop at different physical times.
+
+The progress bar tracks the active grid. **Cancel comparison** or Escape stops the series and preserves the original scene and force history. Reopen a completed comparison to review or export it without recomputing. Starting a new simulation clears the comparison. If a grid fails, the dialog identifies it and reports the error.
+
+The three plots show Cd, Cl and Cy on independent scales. The comparison uses the projected area even if the main window shows coefficients for a custom area. The table shows mean forces, absolute changes in force and coefficient, and percentage changes relative to the preceding grid. The headline uses the most sensitive component on the Medium to Fine interval.
+
+| Sensitivity | Change relative to the preceding magnitude | Absolute change when the preceding coefficient magnitude is below 0.1 |
+|---|---|---|
+| Low | Below 2% | Below 0.002 |
+| Moderate | 2% to 5% inclusive | 0.002 to 0.005 inclusive |
+| High | Above 5% | Above 0.005 |
+
+These are screening thresholds. Check the [force statistics](#time-convergence) for every row. If they are still changing, the difference can include a transient. A reversal of the trend or a geometry or viscosity warning also limits interpretation. A small change on two grids alone cannot establish grid convergence or accuracy against experiment.
+
+**Export CSV** saves one row per grid using a decimal point. It includes base and wall resolution, steps, simulated seconds, projected area, diagnostic flags, all three mean forces and coefficients, absolute changes, percentages and sensitivity bands. First-row changes and percentages near zero are blank. The final row records trend reversals for the series. The main **CSV** button continues to export the original force history.
 
 ### Force history
 
@@ -94,7 +113,7 @@ cmake --install build --config Release --prefix "$PWD/build/AeroLab"
 
 You can omit `GTEST_SOURCE_DIR` if you have GoogleTest installed for the selected build configuration. The package on the test machine included only Debug libraries, so the Release build used GoogleTest sources. Set `-DBUILD_TESTING=OFF` to build without GoogleTest or Qt Test. Set `-DBUILD_GUI=OFF` to build the solver and its tests without the graphical interface. When OpenMP is available, the solver uses up to eight threads.
 
-The `Viewer.Window`, `Viewer.Language` and `Scene.ForceVectors` tests require a graphical session. Pass `-LE gui` to CTest to skip them. Set `AEROLAB_SCREENSHOTS` to an existing directory to save screenshots from the GUI tests. The three `Resolution/SphereGrid` tests run full simulations and account for most of the test time.
+The `Viewer.Window`, `Viewer.Language`, `Viewer.GridStudy` and `Scene.ForceVectors` tests require a graphical session. Pass `-LE gui` to CTest to skip them. Set `AEROLAB_SCREENSHOTS` to an existing directory to save screenshots from the GUI tests. The three `Resolution/SphereGrid` tests and `Viewer.GridStudy` run full simulations, including the Fine preset.
 
 If the Windows test executable cannot locate Qt plugins or QML imports, set these paths in the test shell. `QT6DIR` must point to the Qt installation used for the build.
 

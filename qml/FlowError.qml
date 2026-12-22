@@ -13,6 +13,7 @@ Label {
         case "StlSurfaceUnreadable": return qsTr("Could not read a closed surface from the STL file.")
         case "StlInvalidCoordinates": return qsTr("The STL file contains invalid coordinates.")
         case "StlNotWatertight": return qsTr("The STL has gaps or non-manifold edges. Use a closed model.")
+        case "StudyModelChanged": return qsTr("The STL geometry changed. Run the simulation again before comparing grids.")
         case "UnknownShape": return qsTr("Unknown shape.")
         case "SurfaceNormalsFailed": return qsTr("Could not compute surface normals.")
         case "NotTriangleMesh": return qsTr("A triangular mesh is required.")

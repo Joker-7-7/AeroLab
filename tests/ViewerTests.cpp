@@ -434,6 +434,135 @@ TEST(Viewer, Language)
     EXPECT_EQ(reopened.rootObjects().front()->property("modelName").toString(), "Sphere");
 }
 
+TEST(Viewer, GridStudy)
+{
+    QStringList warnings;
+    QQmlApplicationEngine engine;
+    QObject::connect(&engine, &QQmlEngine::warnings, &engine, [&](const QList<QQmlError>& errors) {
+        for (const auto& error : errors)
+        {
+            warnings << error.toString();
+        }
+    });
+    engine.load(QUrl(QStringLiteral("qrc:/qml/Main.qml")));
+    ASSERT_FALSE(engine.rootObjects().isEmpty()) << warnings.join("\n").toStdString();
+    auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().front());
+    ASSERT_NE(window, nullptr);
+    ASSERT_TRUE(QTest::qWaitForWindowExposed(window, 10000));
+    auto* view = window->findChild<FlowView*>("flowView");
+    const auto item = [&](const char* name) { return findItem(window->contentItem(), name); };
+    auto* compare = item("compareGrids");
+    ASSERT_TRUE(view && compare);
+    ASSERT_TRUE(QTest::qWaitFor([&] { return compare->isEnabled(); }, 60000));
+    const auto original = view->result();
+    const auto history = view->forceSeries();
+    QTemporaryDir directory;
+    ASSERT_TRUE(directory.isValid());
+    const auto file = QUrl::fromLocalFile(directory.filePath("сетки.csv"));
+    EXPECT_FALSE(view->saveGridStudy(file));
+    click(window, compare);
+    ASSERT_TRUE(view->studying()) << warnings.join("\n").toStdString();
+    ASSERT_TRUE(QTest::qWaitFor([&] { return view->studyProgress() > 0; }, 30000));
+    EXPECT_EQ(view->studyResolution(), 14);
+    auto* close = item("closeGridStudy");
+    ASSERT_NE(close, nullptr);
+    saveScreenshot(window, "grids-running");
+    click(window, close);
+    ASSERT_TRUE(QTest::qWaitFor([&] { return !view->studying(); }));
+    EXPECT_TRUE(view->gridStudy().isEmpty());
+    EXPECT_FALSE(view->saveGridStudy(file));
+    EXPECT_EQ(view->result(), original);
+    EXPECT_EQ(view->forceSeries(), history);
+
+    click(window, compare);
+    ASSERT_TRUE(view->studying());
+    ASSERT_TRUE(QTest::qWaitFor([&] { return !view->studying(); }, 450000));
+    ASSERT_TRUE(view->studyError().isEmpty()) << view->studyError().toStdString();
+    EXPECT_EQ(view->studyProgress(), 100);
+    const auto report = view->gridStudy();
+    const auto rows = report.value("rows").toList();
+    ASSERT_EQ(rows.size(), 3);
+    EXPECT_EQ(view->result(), original);
+    EXPECT_EQ(view->forceSeries(), history);
+    ASSERT_TRUE(item("gridReport") && item("gridReport")->isVisible());
+    ASSERT_TRUE(item("saveGridStudy") && item("saveGridStudy")->isEnabled());
+    EXPECT_EQ(item("gridStudyTitle")->property("text").toString(), "Чувствительность к сетке");
+    saveScreenshot(window, "grids");
+    for (int j = 0; j < 3; ++j)
+    {
+        const auto suffix = QString::number(j);
+        auto* first = findItem(window->contentItem(), "gridLoad0_" + suffix);
+        auto* last = findItem(window->contentItem(), "gridLoad2_" + suffix);
+        ASSERT_TRUE(first && last);
+        EXPECT_NEAR(first->mapToScene(first->boundingRect().center()).x(),
+                    last->mapToScene(last->boundingRect().center()).x(), 1);
+    }
+    EXPECT_FALSE(view->saveGridStudy(QUrl{}));
+    ASSERT_TRUE(view->saveGridStudy(file));
+    QFile csv(file.toLocalFile());
+    ASSERT_TRUE(csv.open(QIODevice::ReadOnly));
+    const auto header = csv.readLine().trimmed().split(',');
+    ASSERT_EQ(header.size(), 30);
+    double previous = 0;
+    for (int i = 0; i < 3; ++i)
+    {
+        const auto values = csv.readLine().trimmed().split(',');
+        ASSERT_EQ(values.size(), header.size());
+        EXPECT_EQ(values[0].toInt(), (std::array{10, 14, 20})[i]);
+        const auto row = rows[i].toMap();
+        const auto loads = row.value("loads").toList();
+        ASSERT_EQ(loads.size(), 3);
+        for (int j = 0; j < 3; ++j)
+        {
+            EXPECT_DOUBLE_EQ(values[9 + j].toDouble(), loads[j].toMap().value("force").toDouble());
+            EXPECT_DOUBLE_EQ(values[12 + j].toDouble(), loads[j].toMap().value("coefficient").toDouble());
+        }
+        const double cd = values[12].toDouble();
+        EXPECT_GT(cd, 0);
+        if (i)
+        {
+            EXPECT_NEAR(values[16].toDouble(), std::abs(previous - cd), 1e-12);
+            EXPECT_NEAR(values[17].toDouble(), 100 * std::abs(previous - cd) / previous, 1e-10);
+            EXPECT_FALSE(values[18].isEmpty());
+        }
+        else
+        {
+            EXPECT_DOUBLE_EQ(cd, original.value("cd").toDouble());
+            EXPECT_TRUE(values[16].isEmpty());
+        }
+        EXPECT_TRUE(values[21].isEmpty()); // Near-zero lift has no relative difference.
+        previous = cd;
+    }
+    EXPECT_TRUE(csv.atEnd());
+    click(window, close);
+    window->resize(1000, 680);
+    QTest::qWait(150);
+    click(window, item("language_en"));
+    click(window, compare);
+    EXPECT_FALSE(view->studying());
+    EXPECT_EQ(view->gridStudy(), report);
+    EXPECT_EQ(item("gridStudyTitle")->property("text").toString(), "Grid sensitivity");
+    saveScreenshot(window, "grids-en");
+    click(window, close);
+
+    // Neither a failed comparison nor an already queued update may replace the main simulation.
+    view->startGridStudy({10, 10, 20});
+    ASSERT_TRUE(QTest::qWaitFor([&] { return !view->studying(); }));
+    EXPECT_EQ(view->studyError(), "InvalidSettings");
+    EXPECT_TRUE(view->gridStudy().isEmpty());
+    EXPECT_EQ(view->result(), original);
+    view->startGridStudy({10, 14, 20});
+    ASSERT_TRUE(view->studying());
+    view->simulate(0, {}, 500, 300, 200, 0, 0, 0, 10);
+    ASSERT_TRUE(QTest::qWaitFor([&] { return !view->running(); }));
+    EXPECT_FALSE(compare->isEnabled());
+    EXPECT_FALSE(view->studying());
+    EXPECT_TRUE(view->studyError().isEmpty());
+    EXPECT_TRUE(view->gridStudy().isEmpty());
+    EXPECT_FALSE(view->saveGridStudy(file));
+    EXPECT_TRUE(warnings.empty()) << warnings.join("\n").toStdString();
+}
+
 TEST(Viewer, Window)
 {
     QStringList warnings;
