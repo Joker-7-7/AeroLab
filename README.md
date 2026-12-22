@@ -1,6 +1,6 @@
 # AeroLab
 
-AeroLab is an interactive wind tunnel built with C++20, Qt Quick, and VTK. It computes three-dimensional velocity and static pressure fields, the pressure coefficient, drag, lift, side force, their coefficients, the lift-to-drag ratio, projected area and Reynolds number. AeroLab is designed for comparing shapes and visualizing airflow. Grid convergence and agreement with experimental data remain unverified.
+AeroLab is an interactive wind tunnel built with C++20, Qt Quick, and VTK. It computes three-dimensional velocity and static pressure fields, the pressure coefficient, drag, lift, side force, their coefficients, the lift-to-drag ratio, projected area and Reynolds number. AeroLab is designed for comparing shapes and visualizing airflow. [Physical validation](#physical-validation) covers sphere drag at three low Reynolds numbers. Grid convergence and accuracy for general shapes remain open.
 
 ![Streamlines around the Nozzle model at an airspeed of 12 m/s](examples/Nozzle.gif)
 
@@ -35,6 +35,7 @@ Use **Русский** or **English** in the top bar to switch the interface lan
 11. Under **Run length**, choose **Fixed** for the original duration or **Auto ×2** or **Auto ×4** to allow more time for the flow to settle. The multiplier sets an upper limit. See [time convergence](#time-convergence).
 12. After a run, open **Force history** to plot the three forces over time. Click **CSV** to save the same samples. Starting a new run or cancelling clears the history and closes the plot. At zero speed there are no samples, so both buttons stay disabled.
 13. Click **Compare grids** after a positive-speed run to check [sensitivity to resolution](#comparing-grids). This starts two additional solves and can take considerably longer than a Fast run.
+14. Open **Validation** and click **Run validation** to [compare sphere drag with published data](#physical-validation). This independent series preserves your simulation and its force history.
 
 ### Grid and precision checks
 
@@ -113,7 +114,7 @@ cmake --install build --config Release --prefix "$PWD/build/AeroLab"
 
 You can omit `GTEST_SOURCE_DIR` if you have GoogleTest installed for the selected build configuration. The package on the test machine included only Debug libraries, so the Release build used GoogleTest sources. Set `-DBUILD_TESTING=OFF` to build without GoogleTest or Qt Test. Set `-DBUILD_GUI=OFF` to build the solver and its tests without the graphical interface. When OpenMP is available, the solver uses up to eight threads.
 
-The `Viewer.Window`, `Viewer.Language`, `Viewer.GridStudy` and `Scene.ForceVectors` tests require a graphical session. Pass `-LE gui` to CTest to skip them. Set `AEROLAB_SCREENSHOTS` to an existing directory to save screenshots from the GUI tests. The three `Resolution/SphereGrid` tests and `Viewer.GridStudy` run full simulations, including the Fine preset.
+The `Viewer.Window`, `Viewer.Language`, `Viewer.GridStudy`, `Viewer.Validation` and `Scene.ForceVectors` tests require a graphical session. Pass `-LE gui` to CTest to skip them. Set `AEROLAB_SCREENSHOTS` to an existing directory to save screenshots from the GUI tests. The three `Resolution/SphereGrid` tests and `Viewer.GridStudy` run full simulations, including the Fine preset.
 
 If the Windows test executable cannot locate Qt plugins or QML imports, set these paths in the test shell. `QT6DIR` must point to the Qt installation used for the build.
 
@@ -158,7 +159,7 @@ The solver uses a kinetic equation with a relaxation term.
 
 - **Lattice and fluid properties.** The D3Q19 scheme reconstructs distribution functions from moments up to second order on a cubic lattice. It uses [Latt and Chopard’s regularization](https://arxiv.org/abs/physics/0506157) and a [local Smagorinsky model](https://www.openlb.net/DoxyGen/html/d7/dcf/collisionLES_8h_source.html) with a constant of 0.16. Air density is 1.225 kg/m³ and kinematic viscosity is 1.5 × 10⁻⁵ m²/s.
 - **Wall stabilization.** When the effective relaxation time τₑ is close to 0.5, the collision factor 1 − 1/τₑ is close to −1. A non-equilibrium stress can then alternate in sign with little decay. At each fluid node touching a wall, the solver averages the newly relaxed non-equilibrium stress tensor with that node's previous stored tensor, starting from zero. The solver applies this update once per wall step on both uniform and refined grids. Density, momentum, acceleration and wall impulses retain their own time steps. This stabilization preserves a constant stress in steady state but can attenuate real rapid transients and change mean loads.
-- **Domain and boundary conditions.** The grid aligns with the flow. The domain measures 8L × 4L × 4L, where L is the largest dimension of the body. The center of the body lies 3L downstream of the inlet. The solver imposes equilibrium distributions at the inlet and lateral boundaries and copies the adjacent layer at the outlet. The inlet speed ramps up smoothly over the first sixth of the fixed duration in every mode.
+- **Domain and boundary conditions.** The grid aligns with the flow. The standard domain measures 8L × 4L × 4L, where L is the largest dimension of the body. The center of the body lies 3L downstream of the inlet. The [validation series](#physical-validation) also tests longer and wider domains. The solver imposes equilibrium distributions at the inlet and lateral boundaries and copies the adjacent layer at the outlet. The inlet speed ramps up smoothly over the first sixth of the fixed duration in every mode.
 - **Local refinement.** A fixed rectangular block extends at least 1L upstream, 1.5L downstream and 0.5L to each side of the model in the flow frame. The solver rebuilds the block when the geometry, angle or preset changes. Its position and size stay fixed throughout a run. The fine grid resolves all wall intersections and contributes both force samples for each base step. Each substep uses the change in inlet velocity over its own interval on the same cubic ramp as a uniform grid at the wall resolution.
 - **Grid coupling.** Each base step covers two fine steps. Both levels use the same velocity scale and the fine lattice shear viscosity is twice the base value. The solver interpolates the coarse prediction onto the fine ghost layer once. That prediction supplies the end of the step and, averaged with the previous boundary, the midpoint. At synchronization the solver averages eight children per parent in two overlapping layers and rescales the non-equilibrium component in each transfer. Streamlines use the finest available interpolation stencil. Covered parent nodes and ghost nodes are excluded from pressure extrema. Interpolation does not enforce exact flux balance across the interface. [Grid interfaces can introduce numerical disturbances](https://arxiv.org/abs/2004.11863), especially when vortices leave the block.
 - **Wall location.** Nodes on the surface, including edges and vertices, belong to the solid on both grid levels. The solver uses analytic geometry for spheres, cubes and boxes. For STL models, `vtkPolyDataToImageStencil` fills the interior and `vtkStaticCellLocator` finds nodes on the triangles. The surface tolerance is about 1.2 × 10⁻⁷ L on all axes to account for single-precision input vertices. On the finest grid each fluid-to-solid link records its first contact with the surface, measured from the fluid node. Preparation fails if an STL wall link cannot be resolved.
@@ -170,6 +171,37 @@ The solver uses a kinetic equation with a relaxation term.
 - **Pressure coefficient.** The [pressure coefficient](https://ocw.mit.edu/courses/2-23-hydrofoils-and-propellers-spring-2007/6f698ed019180565602e04d6a7a71856_kerwin_notes.pdf#page=34) is Cₚ = (p − p∞) / (½ρU²). The denominator uses the inlet speed U for every fluid node. At 12 m/s the inlet dynamic pressure is 88.2 Pa, so a relative pressure of −44.1 Pa gives Cₚ = −0.5.
 - **Streamlines.** The midpoint method traces streamlines through the latest velocity field using trilinear interpolation. The default color represents |∇×u|L/U. Red indicates high vorticity in this mode, which can also occur in shear layers. Additional seed points behind the body reveal recirculation.
 - **Animation.** The speed at the midpoint of each segment determines its travel time. The animation follows the current velocity field, including reverse flow. Playback time is scaled for visibility. Quadrupling the inlet speed doubles the playback speed.
+
+## Physical validation
+
+The **Validation** dialog runs ten sphere cases in sequence. Allow several minutes for the full series. **Stop validation** or closing the dialog keeps completed rows in memory. **Resume** restarts the interrupted case. **Export CSV** saves the completed rows once the series stops. **Run again** replaces a complete report.
+
+The [measurements by Roos and Willmarth (1971), table 1](https://doi.org/10.2514/3.6164) give drag coefficients for a sphere moving at constant speed. AeroLab matches Re by varying diameter D at U = 0.1 m/s in air. This compares dimensionless drag without reproducing the experimental apparatus. Separate controls at Re = 100 use the [Schiller–Naumann correlation](https://mfix.netl.doe.gov/doc/mfix-exa/guide/latest/tutorials/fluid/steady-flow-around-sphere.html), Cd = 24/Re × (1 + 0.15 Re^0.687).
+
+The table gives local Release results. N is the number of uniform cells per diameter. Each case runs to its [prescribed duration](docs/numerical-model.md#sphere-drag-validation) even if the flow settles earlier. Positive error means the solver overpredicts drag.
+
+| Reference | Re | N | Domain in D | tU/D | Reference Cd | Solver Cd | Error | Steady flow checks |
+|---|---:|---:|:---:|---:|---:|---:|---:|---|
+| Experiment | 50.6 | 10 | 8 × 4 × 4 | 23.92 | 1.5800 | 1.8072 | +14.38% | Mass flow mismatch 1.10% |
+| Experiment | 101 | 10 | 8 × 4 × 4 | 23.92 | 1.0800 | 1.2840 | +18.88% | Passed |
+| Experiment | 163 | 10 | 8 × 4 × 4 | 23.92 | 0.8790 | 1.0545 | +19.96% | Passed |
+| Correlation | 100 | 10 | 8 × 4 × 4 | 6.00 | 1.0917 | 1.3096 | +19.96% | Velocity change 1.48%, mean coefficient change 0.015 |
+| Correlation | 100 | 10 | 8 × 4 × 4 | 23.92 | 1.0917 | 1.2897 | +18.13% | Passed |
+| Correlation | 100 | 14 | 8 × 4 × 4 | 23.96 | 1.0917 | 1.2414 | +13.71% | Passed |
+| Correlation | 100 | 10 | 12 × 4 × 4 | 23.92 | 1.0917 | 1.2711 | +16.43% | Passed |
+| Correlation | 100 | 10 | 8 × 8 × 8 | 23.92 | 1.0917 | 1.2073 | +10.58% | Passed |
+| Experiment | 101 | 10 | 8 × 8 × 8 | 23.92 | 1.0800 | 1.2019 | +11.29% | Passed |
+| Experiment | 101 | 14 | 8 × 8 × 8 | 23.96 | 1.0800 | 1.1628 | +7.67% | Passed |
+
+Only the last case meets both the [steady flow criteria](#time-convergence) and the project's ±10% screening band. This band flags discrepancies for investigation. It does not represent experimental uncertainty. The standard domain overpredicts drag at all three measured Reynolds numbers. At Re = 101, doubling the width and height at N = 10 reduces the error by 7.60 percentage points. The last case explores the combined effect of this wider domain and a finer grid. Agreement there cannot establish grid independence or accuracy at high Re.
+
+To reproduce the entire CSV from a Windows Release build, run the following command at the repository root. The `FlowValidation` target also builds with `BUILD_GUI=OFF`.
+
+```powershell
+& .\build\Release\FlowValidation.exe > .\build\sphere-validation.csv
+```
+
+Progress goes to standard error. The command writes the report to standard output after all cases complete. Exit code 0 means the report was generated, including any discrepancies. An execution or output error returns 1. The CSV includes the signed Cd difference and percentage error, the band check, the [time convergence measurements](docs/numerical-model.md#time-convergence) and the actual step count for each row.
 
 ## Grid sensitivity
 

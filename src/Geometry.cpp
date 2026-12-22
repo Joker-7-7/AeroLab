@@ -499,9 +499,9 @@ RefinedGrid refinement(const Grid& base, Vec3 extent, double tolerance)
     };
     const int x = half(extent.x) + n, y = half(extent.y) + pad, z = half(extent.z) + pad;
     RefinedGrid f;
-    f.x0 = 3 * n - x;
-    f.y0 = 2 * n - y;
-    f.z0 = 2 * n - z;
+    f.x0 = base.nx / 2 - n - x;
+    f.y0 = base.ny / 2 - y;
+    f.z0 = base.nz / 2 - z;
     f.nx = 2 * (2 * x + pad) + 2;
     f.ny = 4 * y + 2;
     f.nz = 4 * z + 2;
@@ -565,8 +565,9 @@ void checkWalls(const Grid& g, int margin, const RefinedGrid* block = nullptr)
 
 void Domain::validate() const
 {
-    if (resolution < 6 || resolution > 24 || nx != 8 * resolution || ny != 4 * resolution ||
-        nz != 4 * resolution || solid.size() != static_cast<size_t>(nx * ny * nz) || !surface ||
+    if (resolution < 6 || resolution > 24 || nx % resolution || ny % resolution || ny != nz ||
+        !TunnelSize{nx / resolution, ny / resolution}.valid() ||
+        solid.size() != static_cast<size_t>(nx * ny * nz) || !surface ||
         !(length >= 0.001 && length <= 100) || !(area > 0) || !std::isfinite(area))
     {
         throw std::invalid_argument("InvalidDomain");
@@ -603,7 +604,7 @@ Domain prepare(const Settings& s)
     if (!validLength(s.size.x) ||
         (s.shape == Shape::Box && (!validLength(s.size.y) || !validLength(s.size.z))) ||
         !(std::abs(s.azimuth) <= 180) || !(std::abs(s.elevation) <= 90) || s.resolution < 6 ||
-        s.resolution > 24)
+        s.resolution > 24 || !s.tunnel.valid())
     {
         throw std::invalid_argument("InvalidSettings");
     }
@@ -633,10 +634,12 @@ Domain prepare(const Settings& s)
     const double h = 1.0 / n;
     const double length = s.shape == Shape::Box ? std::max({s.size.x, s.size.y, s.size.z}) : s.size.x;
     Domain d;
-    d.nx = 8 * n;
-    d.ny = d.nz = 4 * n;
+    d.nx = s.tunnel.length * n;
+    d.ny = d.nz = s.tunnel.width * n;
     d.resolution = n;
-    d.origin = {-3 + h / 2, -2 + h / 2, -2 + h / 2};
+    // Keep the body one length upstream of the tunnel midpoint. Only the outer padding changes.
+    const double lateral = -0.5 * s.tunnel.width + h / 2;
+    d.origin = {1 - 0.5 * s.tunnel.length + h / 2, lateral, lateral};
     d.length = length;
     d.surface = extractSurface(mesh, frame);
     d.solid.resize(d.nx * d.ny * d.nz);

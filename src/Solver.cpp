@@ -630,14 +630,16 @@ std::pair<double, double> Result::pressureRange(const Domain& d) const
     return {low, high};
 }
 
-Result solve(const Domain& d, double speed, std::stop_token stop, Progress report, int maxExtraWindows)
+Result solve(const Domain& d, double speed, std::stop_token stop, Progress report, int maxExtraWindows,
+             StopRule rule)
 {
     d.validate();
     if (speed != 0 && !(speed >= 0.1 && speed <= 70))
     {
         throw std::invalid_argument("SpeedOutOfRange");
     }
-    if (maxExtraWindows < 0 || maxExtraWindows > 18)
+    if (maxExtraWindows < 0 || maxExtraWindows > 18 ||
+        (rule != StopRule::WhenSteady && rule != StopRule::AtLimit))
     {
         throw std::invalid_argument("InvalidSettings");
     }
@@ -787,7 +789,7 @@ Result solve(const Domain& d, double speed, std::stop_token stop, Progress repor
             if (step >= nominalSteps)
             {
                 compareLoads(check, std::span(impulses).last(3 * ratio * window), referenceForce / forceUnit);
-                if (check.steady())
+                if (rule == StopRule::WhenSteady && check.steady())
                 {
                     break;
                 }

@@ -38,6 +38,18 @@ enum class Shape
     Stl
 };
 
+// Dimensions in model lengths. The two expanded tunnels isolate lateral and axial boundary effects.
+struct TunnelSize
+{
+    int length = 8;
+    int width = 4; // Square cross-section.
+
+    [[nodiscard]] bool valid() const
+    {
+        return (length == 8 && (width == 4 || width == 8)) || (length == 12 && width == 4);
+    }
+};
+
 struct Settings
 {
     Shape shape = Shape::Sphere;
@@ -49,6 +61,7 @@ struct Settings
     int resolution = 10;      // cells per longest dimension
     bool refine = false;      // halve cell size around the body and in the near wake
     int maxExtraWindows = 0;  // optional extensions of about L/U each, passed to solve
+    TunnelSize tunnel;
 };
 
 inline constexpr double airDensity = 1.225;          // kg/m^3
@@ -210,10 +223,15 @@ struct Result
 // Percent is relative to the step limit. The optional preview is valid only during the callback.
 using Progress = std::function<void(int percent, const std::vector<Vec3>* preview)>;
 Domain prepare(const Settings& settings);
+enum class StopRule
+{
+    WhenSteady,
+    AtLimit // Keep a common observation interval for validation even if steady flow is detected early.
+};
 // Synchronous. Cancellation returns empty velocity, pressure and force history.
 // Zero extra windows keeps the fixed duration. Allow 1 to 18 more windows to seek steady flow.
 Result solve(const Domain& domain, double speed, std::stop_token stop = {}, Progress report = {},
-             int maxExtraWindows = 0);
+             int maxExtraWindows = 0, StopRule rule = StopRule::WhenSteady);
 Lines trace(const Domain& domain, const std::vector<Vec3>& velocity, double speed,
             const std::vector<double>& pressure = {});
 } // namespace flow

@@ -2,6 +2,7 @@
 
 #include "GridStudy.hpp"
 #include "Scene.hpp"
+#include "Validation.hpp"
 #include <QQuickVTKItem.h>
 
 #include <QThreadPool>
@@ -22,6 +23,11 @@ class FlowView : public QQuickVTKItem
     Q_PROPERTY(int studyProgress READ studyProgress NOTIFY statusChanged)
     Q_PROPERTY(QString studyError READ studyError NOTIFY statusChanged)
     Q_PROPERTY(QVariantMap gridStudy READ gridStudy NOTIFY statusChanged)
+    Q_PROPERTY(bool validating READ validating NOTIFY statusChanged)
+    Q_PROPERTY(int validationProgress READ validationProgress NOTIFY statusChanged)
+    Q_PROPERTY(QString validationError READ validationError NOTIFY statusChanged)
+    Q_PROPERTY(QVariantList validationRows READ validationRows NOTIFY validationRowsChanged)
+    Q_PROPERTY(double validationTolerance READ validationTolerance CONSTANT)
 
     Q_PROPERTY(bool linesVisible MEMBER linesVisible_ NOTIFY displayChanged)
     Q_PROPERTY(LineColor lineColor MEMBER lineColor_ NOTIFY displayChanged)
@@ -61,6 +67,11 @@ class FlowView : public QQuickVTKItem
     int studyProgress() const noexcept { return studyProgress_; }
     QString studyError() const { return studyError_; }
     [[nodiscard]] QVariantMap gridStudy() const;
+    bool validating() const noexcept { return validating_; }
+    int validationProgress() const noexcept { return validationProgress_; }
+    QString validationError() const { return validationError_; }
+    double validationTolerance() const noexcept { return flow::SphereComparison::tolerance; }
+    [[nodiscard]] QVariantList validationRows() const;
 
     // Replaces the active run. Dimensions are in mm, speed in m/s and angles in degrees.
     // maxExtraWindows caps extensions in intervals of about one body length of travel.
@@ -75,11 +86,16 @@ class FlowView : public QQuickVTKItem
     Q_INVOKABLE void startGridStudy(const QList<int>& resolutions);
     Q_INVOKABLE void cancelGridStudy();
     [[nodiscard]] Q_INVOKABLE bool saveGridStudy(const QUrl& file) const;
+    // Independent sphere cases. Resume from the first unfinished case after cancellation.
+    Q_INVOKABLE void startValidation();
+    Q_INVOKABLE void cancelValidation();
+    [[nodiscard]] Q_INVOKABLE bool saveValidation(const QUrl& file) const;
     Q_INVOKABLE void advanceFlow(double seconds);
     Q_INVOKABLE void camera(int view);
 
   signals:
     void statusChanged();
+    void validationRowsChanged();
     void displayChanged();
 
   protected:
@@ -118,4 +134,8 @@ class FlowView : public QQuickVTKItem
     int studyResolution_ = 0;
     int studyProgress_ = 0;
     QString studyError_;
+    std::vector<flow::SphereComparison> validation_;
+    bool validating_ = false;
+    int validationProgress_ = 0;
+    QString validationError_;
 };

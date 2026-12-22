@@ -135,6 +135,8 @@ void FlowView::clearRun()
     pool_.clear();
     clearStudy();
     studyInput_.reset();
+    validating_ = false;
+    validationProgress_ = 0;
     progress_ = 0;
     result_.clear();
     forceHistory_.clear();
@@ -200,7 +202,7 @@ bool FlowView::saveForceHistory(const QUrl& file) const
 
 void FlowView::startGridStudy(const QList<int>& resolutions)
 {
-    if (!studyInput_ || studying_)
+    if (!studyInput_ || studying_ || validating_)
     {
         return;
     }
@@ -355,6 +357,113 @@ bool FlowView::saveGridStudy(const QUrl& file) const
             csv << '\n';
         }
     });
+}
+
+QVariantList FlowView::validationRows() const
+{
+    QVariantList rows;
+    const auto cases = flow::sphereCases();
+    for (size_t i = 0; i < cases.size(); ++i)
+    {
+        const auto& c = cases[i];
+        QVariantMap row{{"re", c.reynolds},
+                        {"reference", c.referenceCd},
+                        {"measured", c.measured},
+                        {"resolution", c.resolution},
+                        {"length", c.tunnel.length},
+                        {"width", c.tunnel.width},
+                        {"duration", 6 + c.extraWindows}};
+        if (i < validation_.size())
+        {
+            const auto& r = validation_[i];
+            row.insert("cd", r.cd);
+            row.insert("time", r.time * r.speed / r.diameter);
+            row.insert("deviation", r.relativeError());
+            row.insert("withinBand", r.withinBand());
+            row.insert("steady", r.convergence.steady());
+            if (r.convergence.fluxImbalance > r.convergence.fluxTolerance)
+            {
+                row.insert("fluxWarning", r.convergence.fluxImbalance);
+            }
+            if (r.convergence.velocityChange > r.convergence.velocityTolerance)
+            {
+                row.insert("velocityWarning", r.convergence.velocityChange);
+            }
+        }
+        rows.append(row);
+    }
+    return rows;
+}
+
+void FlowView::startValidation()
+{
+    if (running_ || studying_ || validating_)
+    {
+        return;
+    }
+    cancellation_.request_stop();
+    cancellation_ = std::stop_source{};
+    if (validation_.size() == flow::sphereCases().size())
+    {
+        validation_.clear();
+    }
+    validating_ = true;
+    validationError_.clear();
+    validationProgress_ = 0;
+    pool_.start([this, stop = cancellation_.get_token(), first = validation_.size()] {
+        try
+        {
+            const auto progress = [this, stop](int percent) {
+                post(stop, [this, percent] { validationProgress_ = percent; });
+            };
+            const auto count = flow::sphereCases().size();
+            for (size_t i = first; i < count; ++i)
+            {
+                const auto row = flow::validateSphere(i, stop, progress);
+                if (!row)
+                {
+                    return;
+                }
+                post(stop, [this, result = *row, last = i + 1 == count] {
+                    validation_.push_back(result);
+                    validating_ = !last;
+                    validationProgress_ = last ? 100 : 0;
+                    emit validationRowsChanged();
+                });
+            }
+        }
+        catch (const std::exception& e)
+        {
+            post(stop, [this, error = QString::fromUtf8(e.what())] {
+                validating_ = false;
+                validationError_ = error;
+            });
+        }
+    });
+    emit validationRowsChanged();
+    emit statusChanged();
+}
+
+void FlowView::cancelValidation()
+{
+    if (validating_)
+    {
+        cancellation_.request_stop();
+        pool_.clear();
+        validating_ = false;
+        validationProgress_ = 0;
+        emit statusChanged();
+    }
+}
+
+bool FlowView::saveValidation(const QUrl& file) const
+{
+    if (validating_ || validation_.empty())
+    {
+        return false;
+    }
+    return saveCsv(
+        file, [&](QTextStream& csv) { csv << QString::fromStdString(flow::validationCsv(validation_)); });
 }
 
 void FlowView::simulate(int shape, const QUrl& file, double xMm, double yMm, double zMm, double speed,

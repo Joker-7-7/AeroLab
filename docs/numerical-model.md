@@ -9,6 +9,7 @@ below explain how to interpret the data in [Flow.hpp](../src/Flow.hpp).
 | Quantity | Representation |
 |---|---|
 | `Settings::size`, `Domain::length` | Meters |
+| `Settings::tunnel` | Axial length and both transverse dimensions in units of L |
 | `Domain::area` | Projected area in square meters |
 | `Settings::azimuth`, `Settings::elevation` | Degrees. At zero angles the axial, lateral and up directions are +X, +Y and +Z |
 | `Grid::position` | Flow coordinates in units of the reference length L |
@@ -45,6 +46,9 @@ extra windows allowed by `solve`. For a fixed run of B base steps, a window
 has W = floor(B / 6) base steps. The first decision is at B and later
 decisions are W steps apart. The maximum is B + `maxExtraWindows` × W.
 Extension keeps the original startup ramp and both levels' time steps.
+`StopRule::WhenSteady` allows an early stop at the first passing decision.
+`StopRule::AtLimit` continues to the last decision and reports the checks
+at that time, even if they passed earlier.
 Every decision follows synchronization of both grids. Zero speed and
 cancellation leave `Result::convergence` empty.
 
@@ -97,6 +101,27 @@ individual solves. Statistical stability and steady flow are separate
 diagnostics. No order of accuracy or extrapolated continuum value is
 inferred from the three samples.
 
+## Sphere drag validation
+
+The [validation series](../README.md#physical-validation) uses the same
+solver and wall treatment as interactive runs. Set D = Re ν / U with air
+kinematic viscosity ν and U = 0.1 m/s. The reported drag coefficient uses
+the mean force over the final averaging interval and area πD²/4. Use the
+published Reynolds numbers directly, without interpolation.
+
+All cases use uniform cells of size D/N. The standard domain extends from
+−3D to +5D in X and from −2D to +2D in Y and Z. The longer domain moves
+both axial boundaries out by 2D. The wider domain moves all four transverse
+boundaries out by 2D. The body stays at the origin and cell centers near
+it retain their positions. Boundary conditions stay the same.
+
+Use `AtLimit` with zero or 18 extra windows for approximately 6 or 24
+convective times. The integer step counts depend on N. Compare the actual
+`time_U_D` values in the export. Signed error is (Cd / reference_Cd − 1)
+and the CSV reports it as a percentage. `within_band` tests the inclusive
+coefficient interval. `steady` is an independent final-time diagnostic.
+Only rows satisfying both checks count as matches.
+
 ## Precision and regression checks
 
 [Lattice populations](../src/Lattice.hpp) use `float`. Wall impulse and
@@ -133,6 +158,8 @@ Use the following [core tests](../tests/FlowTests.cpp) as starting points.
 | Drag drift | Compare equal halves without startup samples | `Solver.DragDriftSeparatesMeanShiftFromNoiseAndStartup` |
 | Time convergence | Preserve the ramp, shift the averaging window and compare loads on both grids | `Solver.AdaptiveRunPreservesStartupAndMovesTheAveragingWindow` |
 | Grid sensitivity | Compare adjacent loads, test near-zero bands and detect reversals | `GridStudy.ComparesAdjacentLoadsAndUsesAbsoluteBandsNearZero` |
+| Tunnel size | Preserve solid masks, wall cuts and refinement placement when moving the outer boundaries | `Validation.ExpandedTunnelsKeepTheSameWallGeometry` |
+| Sphere drag | Compare matched Re and duration, verify error signs and exclude cancelled runs | `Validation.ComparesMeasuredSphereAtMatchedReAndDuration`, `Validation.KeepsMeasurementsSeparateFromCorrelationAndChecksBothErrorSigns`, `Validation.RejectsInvalidCaseAndStopsWithoutReportingPartialValues` |
 | Grid series | Reuse one run, preserve the grid mode, cancel and detect an edited STL | `GridStudy.ReusesCompletedRunAndPreservesGridModeAndDuration`, `GridStudy.RejectsInvalidInputAndDiscardsCancelledSeries`, `GridStudy.RejectsChangedStlBetweenResolutions` |
 | Automatic extension | Stop at a synchronized checkpoint or cancel without publishing partial fields | `Solver.LaminarSphereStopsBetweenTheNominalRunAndTheStepLimit`, `Solver.CanCancelDuringAnExtension` |
 | Wall reflection | Mass balance and transferred momentum | `Solver.WallInterpolationConservesMassAndTransfersMomentum` |
@@ -144,5 +171,6 @@ Use the following [core tests](../tests/FlowTests.cpp) as starting points.
 For timing comparisons, record the build configuration, hardware, thread
 count, geometry, speed, angles, resolution and refinement setting. Compare
 the same workload before and after the change. Check the forces and field
-values as well as elapsed time. The reference cases measure sensitivity
-to discretization. Experimental validation remains open.
+values as well as elapsed time. The sphere comparisons cover drag at the
+listed low Reynolds numbers only. They do not establish accuracy for other
+shapes, higher Reynolds numbers or local field values.

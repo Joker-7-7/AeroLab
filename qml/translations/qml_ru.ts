@@ -273,8 +273,20 @@
         <translation>Не удалось сохранить сравнение сеток. Проверьте права на запись.</translation>
     </message>
     <message>
+        <source>Save validation report</source>
+        <translation>Сохранить отчёт о валидации</translation>
+    </message>
+    <message>
+        <source>Could not save the report. Check that the file is writable.</source>
+        <translation>Не удалось сохранить отчёт. Проверьте права на запись.</translation>
+    </message>
+    <message>
         <source>mm</source>
         <translation>мм</translation>
+    </message>
+    <message>
+        <source>Validation</source>
+        <translation>Валидация</translation>
     </message>
     <message>
         <source>Compare grids</source>
@@ -645,6 +657,26 @@
         <translation>Закрыть</translation>
     </message>
     <message>
+        <source>Model validation · Sphere drag</source>
+        <translation>Валидация модели · Сопротивление сферы</translation>
+    </message>
+    <message>
+        <source>%1 of %2 complete</source>
+        <translation>Готово %1 из %2</translation>
+    </message>
+    <message>
+        <source>Stop validation</source>
+        <translation>Остановить</translation>
+    </message>
+    <message>
+        <source>Run validation</source>
+        <translation>Запустить проверку</translation>
+    </message>
+    <message>
+        <source>Resume</source>
+        <translation>Продолжить</translation>
+    </message>
+    <message>
         <source>How the simulation works</source>
         <translation>Как устроен расчёт</translation>
     </message>
@@ -679,6 +711,77 @@
     <message>
         <source>Got it</source>
         <translation>Понятно</translation>
+    </message>
+</context>
+<context>
+    <name>ValidationTable</name>
+    <message>
+        <source>These cases use a separate sphere at 0.1 m/s. The series can take several minutes. Stop or close to keep completed rows and resume later.</source>
+        <translation>Для проверки используется отдельная сфера при скорости 0,1 м/с. Серия может занять несколько минут. При остановке или закрытии окна готовые результаты сохранятся, а серию можно будет продолжить.</translation>
+    </message>
+    <message>
+        <source>Reference</source>
+        <translation>Источник</translation>
+    </message>
+    <message>
+        <source>Domain, D</source>
+        <translation>Область, D</translation>
+    </message>
+    <message>
+        <source>Ref. Cd</source>
+        <translation>Cd эталон</translation>
+    </message>
+    <message>
+        <source>Solver Cd</source>
+        <translation>Cd расчёт</translation>
+    </message>
+    <message>
+        <source>Deviation</source>
+        <translation>Отклонение</translation>
+    </message>
+    <message>
+        <source>Assessment</source>
+        <translation>Оценка</translation>
+    </message>
+    <message>
+        <source>Experiment</source>
+        <translation>Эксперимент</translation>
+    </message>
+    <message>
+        <source>Correlation</source>
+        <translation>Корреляция</translation>
+    </message>
+    <message>
+        <source>Running %1%</source>
+        <translation>Расчёт %1 %</translation>
+    </message>
+    <message>
+        <source>Flow mismatch %1%</source>
+        <translation>Невязка расхода %1%</translation>
+    </message>
+    <message>
+        <source>RMS Δu/U %1%</source>
+        <translation>СКЗ Δu/U %1%</translation>
+    </message>
+    <message>
+        <source>Steadiness unconfirmed</source>
+        <translation>Нет стационарности</translation>
+    </message>
+    <message>
+        <source>Within band</source>
+        <translation>В пределах</translation>
+    </message>
+    <message>
+        <source>Outside band</source>
+        <translation>Вне допуска</translation>
+    </message>
+    <message>
+        <source>%2 of %3 runs meet the steady flow criteria and fall within ±%1% of the reference. Steady flow remains unconfirmed in %4.</source>
+        <translation>Критерии стационарности и допуск ±%1% выполнены в %2 из %3 расчётов. Без подтверждения стационарности — %4.</translation>
+    </message>
+    <message>
+        <source>D is sphere diameter, N is cells per diameter. Measurements come from Roos and Willmarth (1971), table 1. Re = 100 uses the Schiller–Naumann correlation. The band is a project screening threshold.</source>
+        <translation>D — диаметр сферы, N — число ячеек на диаметр. Измерения приведены по таблице 1 из работы Roos и Willmarth (1971). При Re = 100 используется корреляция Шиллера — Наумана. Допуск выбран для предварительной проверки.</translation>
     </message>
 </context>
 </TS>

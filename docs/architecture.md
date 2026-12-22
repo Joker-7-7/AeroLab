@@ -2,7 +2,7 @@
 
 The [CMake targets](../CMakeLists.txt) define the dependency boundaries.
 `AeroLab` links to `FlowUi`, which links to `FlowCore`. With
-`BUILD_GUI=OFF`, the core and its tests build without Qt. Geometry still
+`BUILD_GUI=OFF`, the core, `FlowValidation` and the core tests build without Qt. Geometry still
 requires VTK.
 
 | Owner | Responsibility |
@@ -11,10 +11,13 @@ requires VTK.
 | [Geometry.cpp](../src/Geometry.cpp) | Validate settings, build the surface and grid masks, resolve wall intersections and compute projected area |
 | [Solver.cpp](../src/Solver.cpp), [Lattice.hpp](../src/Lattice.hpp) | Advance the flow, accumulate forces, extract fields and calculate result statistics |
 | [GridStudy.cpp](../src/GridStudy.cpp) | Reuse a completed case, run additional grids sequentially and compare mean loads |
+| [Validation.cpp](../src/Validation.cpp) | Define the sphere cases, run one case, compare drag and serialize completed results |
+| [Validate.cpp](../src/Validate.cpp) | Run the full series from the command line and write CSV to standard output |
 | [Refinement.cpp](../src/Refinement.cpp) | Transfer populations between the base and fine grids |
 | [Streamlines.cpp](../src/Streamlines.cpp) | Sample fields and trace streamlines |
 | [FlowView.cpp](../src/FlowView.cpp) | Adapt QML inputs, schedule and cancel work, publish results and export CSV files |
 | [GridReport.qml](../qml/GridReport.qml) | Plot coefficients, display force changes and surface warnings for a completed comparison |
+| [ValidationTable.qml](../qml/ValidationTable.qml) | Show reference values, active case progress and separate checks for steady flow and drag agreement |
 | [ForceChart.qml](../qml/ForceChart.qml) | Plot a snapshot of the completed force history and select visible samples and components |
 | [Scene.cpp](../src/Scene.cpp) | Own the VTK rendering state, apply display options and control the camera |
 | [Main.cpp](../src/Main.cpp), [Main.qml](../qml/Main.qml) | Start Qt, register the view and compose the interface |
@@ -57,6 +60,18 @@ comparison. It never replaces the scene or the original force history.
 The GUI holds the [grid comparison](numerical-model.md#comparing-grids)
 until the next simulation. Cancelling a comparison invalidates its queued
 updates. Replacing the main run also discards the input and comparison.
+
+## Validating sphere drag
+
+The GUI and command line use the same [case catalog and CSV format](../src/Validation.hpp).
+Each call to `validateSphere` owns its domain and fields and returns a scalar
+comparison. No geometry, field or reference area comes from the main simulation.
+
+`FlowView::startValidation` runs the cases in order on the existing worker
+pool. Each completed row is queued to the GUI thread with the series stop
+token. Cancellation discards pending updates and preserves the rows already
+published. The next run starts at the first missing row. Starting again
+after a full series clears all rows. Closing the application drops the cache.
 
 ## Display options
 

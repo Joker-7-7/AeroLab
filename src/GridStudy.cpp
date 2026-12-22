@@ -90,8 +90,11 @@ GridStudy compareGrids(const std::array<GridSample, 3>& samples)
 GridStudyInput::GridStudyInput(const Settings& settings, const Domain& domain, const Result& result)
     : settings_(settings), surface_(domain.surface), original_(gridSample(domain, result))
 {
+    const std::int64_t cells = domain.resolution;
     if (!surface_ || !(settings.speed > 0) || settings.resolution != domain.resolution ||
-        settings.refine != domain.fine.has_value())
+        settings.refine != domain.fine.has_value() || !settings.tunnel.valid() ||
+        domain.nx != cells * settings.tunnel.length || domain.ny != cells * settings.tunnel.width ||
+        domain.nz != domain.ny)
     {
         throw std::invalid_argument("InvalidSettings");
     }

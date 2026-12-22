@@ -3,6 +3,7 @@
 #include "Lattice.hpp"
 #include "Refinement.hpp"
 #include "StlFixture.hpp"
+#include "Validation.hpp"
 
 #include <gtest/gtest.h>
 
@@ -836,6 +837,126 @@ TEST(Solver, LaminarSphereDragImprovesOverHalfwayReflection)
               << ", correlation = " << reference << "\n";
 }
 
+TEST(Validation, ExpandedTunnelsKeepTheSameWallGeometry)
+{
+    Settings s;
+    s.resolution = 6;
+    for (bool refine : {false, true})
+    {
+        s.refine = refine;
+        s.tunnel = {};
+        const auto base = prepare(s);
+        for (auto size : {TunnelSize{12, 4}, TunnelSize{8, 8}})
+        {
+            s.tunnel = size;
+            const auto expanded = prepare(s);
+            EXPECT_EQ(expanded.nx, size.length * s.resolution);
+            EXPECT_EQ(expanded.ny, size.width * s.resolution);
+            EXPECT_EQ(expanded.nz, expanded.ny);
+            EXPECT_EQ(expanded.area, base.area);
+            const int dx = (expanded.nx - base.nx) / 2;
+            const int dy = (expanded.ny - base.ny) / 2;
+            const auto offset = expanded.position({double(dx), double(dy), double(dy)}) - base.origin;
+            EXPECT_LT(offset.dot(offset), 1e-24);
+            for (int z = 0; z < base.nz; ++z)
+            {
+                for (int y = 0; y < base.ny; ++y)
+                {
+                    for (int x = 0; x < base.nx; ++x)
+                    {
+                        ASSERT_EQ(base.solid[base.index(x, y, z)],
+                                  expanded.solid[expanded.index(x + dx, y + dy, z + dy)]);
+                    }
+                }
+            }
+            if (refine)
+            {
+                ASSERT_TRUE(base.fine && expanded.fine);
+                checkSameWalls(*expanded.fine, *base.fine, 1e-12);
+                const auto shift = expanded.fine->origin - base.fine->origin;
+                EXPECT_LT(shift.dot(shift), 1e-24);
+            }
+            else
+            {
+                ASSERT_EQ(expanded.wallCuts.size(), base.wallCuts.size());
+                for (size_t i = 0; i < base.wallCuts.size(); ++i)
+                {
+                    const auto delta =
+                        cutPosition(expanded, expanded.wallCuts[i]) - cutPosition(base, base.wallCuts[i]);
+                    ASSERT_LT(delta.dot(delta), 1e-24);
+                }
+            }
+        }
+    }
+    s.tunnel = {8, 0};
+    EXPECT_THROW(prepare(s), std::invalid_argument);
+    s.tunnel = {12, 8};
+    EXPECT_THROW(prepare(s), std::invalid_argument);
+}
+
+TEST(Validation, KeepsMeasurementsSeparateFromCorrelationAndChecksBothErrorSigns)
+{
+    const auto cases = sphereCases();
+    ASSERT_EQ(cases.size(), 10);
+    for (const auto& test : cases)
+    {
+        if (test.measured)
+        {
+            EXPECT_TRUE((test.reynolds == 50.6 && test.referenceCd == 1.58) ||
+                        (test.reynolds == 101 && test.referenceCd == 1.08) ||
+                        (test.reynolds == 163 && test.referenceCd == 0.879));
+        }
+        else
+        {
+            EXPECT_EQ(test.reynolds, 100);
+            EXPECT_NEAR(test.referenceCd, 1.0917310911, 1e-10);
+        }
+    }
+    SphereComparison row{.benchmark = {100, 1.0, false}};
+    for (double sign : {-1.0, 1.0})
+    {
+        row.cd = 1 + sign * 0.10;
+        EXPECT_TRUE(row.withinBand());
+        EXPECT_NEAR(row.relativeError(), sign * 0.10, 1e-14);
+        row.cd = 1 + sign * 0.101;
+        EXPECT_FALSE(row.withinBand());
+    }
+}
+
+TEST(Validation, ComparesMeasuredSphereAtMatchedReAndDuration)
+{
+    const auto standard = validateSphere(1);
+    const auto wider = validateSphere(8);
+    ASSERT_TRUE(standard && wider);
+    for (const auto* row : {&*standard, &*wider})
+    {
+        EXPECT_TRUE(row->benchmark.measured);
+        EXPECT_EQ(row->benchmark.reynolds, 101);
+        EXPECT_NEAR(row->speed * row->diameter / kinematicViscosity, 101, 1e-10);
+        EXPECT_EQ(row->steps, row->convergence.stepLimit);
+        EXPECT_NEAR(row->time * row->speed / row->diameter, 24, 0.1);
+        EXPECT_TRUE(row->convergence.steady());
+        EXPECT_NEAR(row->relativeError(), (row->cd - 1.08) / 1.08, 1e-12);
+    }
+    EXPECT_EQ(standard->steps, wider->steps);
+    EXPECT_NEAR(standard->cd, 1.08, 0.25 * 1.08);
+    EXPECT_LT(std::abs(wider->relativeError()), std::abs(standard->relativeError()));
+}
+
+TEST(Validation, RejectsInvalidCaseAndStopsWithoutReportingPartialValues)
+{
+    EXPECT_THROW(static_cast<void>(validateSphere(sphereCases().size())), std::invalid_argument);
+    std::stop_source stop;
+    int last = 0;
+    const auto result = validateSphere(0, stop.get_token(), [&](int percent) {
+        last = percent;
+        stop.request_stop();
+    });
+    EXPECT_EQ(last, 1);
+    EXPECT_FALSE(result);
+    EXPECT_FALSE(validateSphere(0, stop.get_token()));
+}
+
 TEST(Solver, RejectsInconsistentGridAndWallsAtBoundary)
 {
     auto d = prepare({});
@@ -1088,6 +1209,10 @@ TEST(Solver, LaminarSphereStopsBetweenTheNominalRunAndTheStepLimit)
     EXPECT_GT(r.steps, nominal);
     EXPECT_LT(r.steps, check.stepLimit);
     EXPECT_EQ((r.steps - nominal) % check.windowSteps, 0);
+    const auto full = solve(prepare(s), 0.1, {}, {}, 18, StopRule::AtLimit);
+    EXPECT_EQ(full.steps, check.stepLimit);
+    ASSERT_TRUE(full.convergence);
+    EXPECT_TRUE(full.convergence->steady());
 }
 
 TEST(Solver, CanCancelDuringAnExtension)
@@ -1436,7 +1561,13 @@ TEST(GridStudy, RejectsInvalidInputAndDiscardsCancelledSeries)
     s.resolution = 6;
     const auto d = prepare(s);
     EXPECT_THROW(GridStudyInput(s, d, solve(d, 0)), std::invalid_argument);
-    const GridStudyInput input(s, d, solve(d, s.speed));
+    const auto result = solve(d, s.speed);
+    auto other = s;
+    other.tunnel = {8, 8};
+    EXPECT_THROW(GridStudyInput(other, d, result), std::invalid_argument);
+    other.tunnel = {12, 4};
+    EXPECT_THROW(GridStudyInput(other, d, result), std::invalid_argument);
+    const GridStudyInput input(s, d, result);
     for (auto grids : {std::array{6, 6, 8}, std::array{8, 7, 6}, std::array{5, 6, 7}, std::array{6, 7, 25}})
     {
         EXPECT_THROW(static_cast<void>(input.run(grids)), std::invalid_argument);

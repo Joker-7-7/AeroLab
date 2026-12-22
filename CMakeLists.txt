@@ -26,13 +26,16 @@ find_package(OpenMP QUIET COMPONENTS CXX)
 add_library(FlowCore
     src/Flow.hpp src/GridStudy.hpp src/GridStudy.cpp src/Lattice.hpp src/Geometry.cpp src/Solver.cpp
     src/Refinement.cpp src/Refinement.hpp
-    src/Streamlines.cpp)
+    src/Streamlines.cpp src/Validation.hpp src/Validation.cpp)
 target_include_directories(FlowCore PUBLIC src)
 target_link_libraries(FlowCore PRIVATE VTK::CommonCore VTK::CommonDataModel
     VTK::FiltersCore VTK::FiltersSources VTK::IOGeometry VTK::ImagingStencil)
 if(OpenMP_CXX_FOUND)
     target_link_libraries(FlowCore PRIVATE OpenMP::OpenMP_CXX)
 endif()
+
+add_executable(FlowValidation src/Validate.cpp)
+target_link_libraries(FlowValidation PRIVATE FlowCore)
 
 if(BUILD_GUI)
     add_library(FlowUi STATIC src/FlowView.hpp src/FlowView.cpp src/Scene.hpp src/Scene.cpp)
@@ -47,7 +50,7 @@ if(BUILD_GUI)
     vtk_module_autoinit(TARGETS AeroLab MODULES ${VTK_LIBRARIES})
 
     set(qml_files qml/Main.qml qml/Parameter.qml qml/ShapeButton.qml qml/Metric.qml qml/FlowError.qml
-        qml/ForceChart.qml qml/GridReport.qml)
+        qml/ForceChart.qml qml/GridReport.qml qml/ValidationTable.qml)
     qt_add_translations(FlowUi
         TS_FILES qml/translations/qml_ru.ts
         SOURCES ${qml_files}
@@ -112,12 +115,13 @@ if(BUILD_TESTING)
         target_link_libraries(ViewerTests PRIVATE FlowUi GTest::gtest Qt6::Test)
         qt_add_resources(ViewerTests "viewer_test_ui" PREFIX "/" FILES ${qml_files})
         vtk_module_autoinit(TARGETS ViewerTests MODULES ${VTK_LIBRARIES})
-        foreach(test IN ITEMS Viewer.Window Viewer.Language Viewer.GridStudy Scene.ForceVectors)
+        foreach(test IN ITEMS Viewer.Window Viewer.Language Viewer.GridStudy Viewer.Validation Scene.ForceVectors)
             add_test(NAME ${test} COMMAND ViewerTests --gtest_filter=${test})
             set_tests_properties(${test} PROPERTIES LABELS "gui" TIMEOUT 90)
         endforeach()
         # Includes the full Fine simulation, which can run without OpenMP.
         set_tests_properties(Viewer.GridStudy PROPERTIES TIMEOUT 600)
+        set_tests_properties(Viewer.Validation PROPERTIES TIMEOUT 300)
         if(NOT OpenMP_CXX_FOUND)
             # Viewer.Window runs several simulations including the refined STL grid.
             set_tests_properties(Viewer.Window PROPERTIES TIMEOUT 180)

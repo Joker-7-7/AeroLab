@@ -123,6 +123,19 @@ ApplicationWindow {
         title: qsTr("Save grid comparison")
         text: qsTr("Could not save the grid comparison. Check that the file is writable.")
     }
+    FileDialog {
+        id: validationFile
+        title: qsTr("Save validation report")
+        fileMode: FileDialog.SaveFile
+        nameFilters: ["CSV (*.csv)"]
+        defaultSuffix: "csv"
+        onAccepted: if (!view.saveValidation(selectedFile)) validationSaveError.open()
+    }
+    MessageDialog {
+        id: validationSaveError
+        title: qsTr("Save validation report")
+        text: qsTr("Could not save the report. Check that the file is writable.")
+    }
 
     component Rule: Rectangle {
         Layout.fillWidth: true
@@ -331,12 +344,21 @@ ApplicationWindow {
                 }
                 Label {
                     id: subtitle
-                    visible: root.width >= 1120
+                    visible: root.width >= 1200
                     text: qsTr("Wind tunnel")
                     color: "#a9bace"
                     font.pixelSize: 15
                 }
                 Item { Layout.fillWidth: true }
+                Action {
+                    id: validationButton
+                    objectName: "showValidation"
+                    text: qsTr("Validation")
+                    enabled: !root.busy && !view.studying
+                    opacity: enabled ? 1 : 0.48
+                    onClicked: validationDialog.open()
+                    onEnabledChanged: if (!enabled) validationDialog.close()
+                }
                 Action {
                     id: compareButton
                     objectName: "compareGrids"
@@ -712,7 +734,8 @@ ApplicationWindow {
                         resultantVisible: resultant.checked
                         FrameAnimation {
                             running: view.hasLines && view.linesVisible && view.animationEnabled && view.visible
-                                     && root.visible && root.visibility !== Window.Minimized && !historyPlot.visible && !gridDialog.visible
+                                     && root.visible && root.visibility !== Window.Minimized
+                                     && !historyPlot.visible && !gridDialog.visible && !validationDialog.visible
                             onTriggered: view.advanceFlow(frameTime)
                         }
                     }
@@ -1086,6 +1109,80 @@ ApplicationWindow {
                                 font.pixelSize: 12
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+
+    Dialog {
+        id: validationDialog
+        anchors.centerIn: parent
+        modal: true
+        width: Math.min(982, root.width - 40)
+        height: Math.min(666, root.height - 32)
+        padding: 22
+        closePolicy: Popup.CloseOnEscape
+        onClosed: view.cancelValidation()
+        background: Rectangle { radius: 13; color: "#182535"; border.color: "#3f5166" }
+        contentItem: ColumnLayout {
+            spacing: 12
+            RowLayout {
+                Label {
+                    objectName: "validationTitle"
+                    text: qsTr("Model validation · Sphere drag")
+                    font.pixelSize: 21
+                    font.weight: Font.DemiBold
+                    color: "#edf6ff"
+                }
+                Item { Layout.fillWidth: true }
+                Label {
+                    color: "#7fe6d9"
+                    text: qsTr("%1 of %2 complete").arg(validationTable.completed).arg(validationTable.rows.length)
+                }
+            }
+            ValidationTable {
+                id: validationTable
+                objectName: "validationTable"
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                rows: view.validationRows
+                running: view.validating
+                progress: view.validationProgress
+                tolerance: view.validationTolerance
+                numberLocale: root.locale
+            }
+            FlowError {
+                Layout.fillWidth: true
+                visible: !!view.validationError
+                code: view.validationError
+                wrapMode: Text.Wrap
+                color: "#fac674"
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Action {
+                    objectName: "saveValidation"
+                    text: qsTr("Export CSV")
+                    enabled: !view.validating && validationTable.completed > 0
+                    opacity: enabled ? 1 : 0.48
+                    onClicked: validationFile.open()
+                }
+                Item { Layout.fillWidth: true }
+                Action {
+                    objectName: "closeValidation"
+                    text: qsTr("Close")
+                    onClicked: validationDialog.close()
+                }
+                Action {
+                    objectName: "runValidation"
+                    filled: true
+                    text: view.validating ? qsTr("Stop validation")
+                        : validationTable.completed === 0 ? qsTr("Run validation")
+                        : validationTable.completed < validationTable.rows.length ? qsTr("Resume") : qsTr("Run again")
+                    onClicked: {
+                        if (view.validating) view.cancelValidation()
+                        else view.startValidation()
                     }
                 }
             }

@@ -563,6 +563,102 @@ TEST(Viewer, GridStudy)
     EXPECT_TRUE(warnings.empty()) << warnings.join("\n").toStdString();
 }
 
+TEST(Viewer, Validation)
+{
+    QStringList warnings;
+    QQmlApplicationEngine engine;
+    QObject::connect(&engine, &QQmlEngine::warnings, &engine, [&](const QList<QQmlError>& errors) {
+        for (const auto& error : errors)
+        {
+            warnings << error.toString();
+        }
+    });
+    engine.load(QUrl(QStringLiteral("qrc:/qml/Main.qml")));
+    ASSERT_FALSE(engine.rootObjects().isEmpty()) << warnings.join("\n").toStdString();
+    auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().front());
+    ASSERT_NE(window, nullptr);
+    ASSERT_TRUE(QTest::qWaitForWindowExposed(window, 10000));
+    auto* view = window->findChild<FlowView*>("flowView");
+    const auto item = [&](const char* name) { return findItem(window->contentItem(), name); };
+    auto* open = item("showValidation");
+    ASSERT_TRUE(view && open);
+    ASSERT_TRUE(QTest::qWaitFor([&] { return view->progress() == 100 && open->isEnabled(); }, 60000));
+    const auto original = view->result();
+    const auto history = view->forceSeries();
+    QTemporaryDir directory;
+    ASSERT_TRUE(directory.isValid());
+    const auto file = QUrl::fromLocalFile(directory.filePath("валидация.csv"));
+    click(window, open);
+    auto* table = item("validationTable");
+    auto* run = item("runValidation");
+    auto* close = item("closeValidation");
+    auto* save = item("saveValidation");
+    ASSERT_TRUE(table && run && close && save);
+    const auto completed = [&] { return table->property("completed").toInt(); };
+    ASSERT_EQ(view->validationRows().size(), 10);
+    EXPECT_EQ(completed(), 0);
+    EXPECT_FALSE(save->isEnabled());
+    EXPECT_FALSE(view->saveValidation(file));
+    click(window, run);
+    ASSERT_TRUE(view->validating());
+    ASSERT_TRUE(QTest::qWaitFor([&] { return completed() > 0 || !view->validating(); }, 120000));
+    ASSERT_TRUE(view->validating()) << view->validationError().toStdString();
+    EXPECT_FALSE(view->saveValidation(file));
+    click(window, run);
+    ASSERT_FALSE(view->validating());
+    ASSERT_EQ(completed(), 1);
+    EXPECT_TRUE(save->isEnabled());
+    const auto first = view->validationRows()[0].toMap();
+    EXPECT_TRUE(first.value("measured").toBool());
+    EXPECT_FALSE(view->validationRows()[1].toMap().contains("cd"));
+    ASSERT_TRUE(view->saveValidation(file));
+    QFile csv(file.toLocalFile());
+    ASSERT_TRUE(csv.open(QIODevice::ReadOnly));
+    const auto header = csv.readLine().trimmed().split(',');
+    const auto fields = csv.readLine().trimmed().split(',');
+    ASSERT_EQ(header.size(), 24);
+    ASSERT_EQ(fields.size(), header.size());
+    EXPECT_EQ(fields[0], "Roos-Willmarth-1971");
+    EXPECT_DOUBLE_EQ(fields[1].toDouble(), 50.6);
+    EXPECT_DOUBLE_EQ(fields[11].toDouble(), first.value("cd").toDouble());
+    EXPECT_DOUBLE_EQ(fields[12].toDouble(), 1.58);
+    EXPECT_DOUBLE_EQ(fields[14].toDouble(), 100 * first.value("deviation").toDouble());
+    EXPECT_EQ(fields[16].toInt(), first.value("withinBand").toBool());
+    EXPECT_EQ(fields[18].toInt(), first.value("steady").toBool());
+    if (first.contains("fluxWarning"))
+    {
+        EXPECT_DOUBLE_EQ(fields[20].toDouble(), 100 * first.value("fluxWarning").toDouble());
+    }
+    EXPECT_TRUE(csv.atEnd());
+    saveScreenshot(window, "validation");
+    click(window, close);
+    window->resize(1000, 680);
+    QTest::qWait(150);
+    click(window, item("language_en"));
+    click(window, open);
+    EXPECT_EQ(item("validationTitle")->property("text").toString(), "Model validation · Sphere drag");
+    EXPECT_EQ(run->property("text").toString(), "Resume");
+    click(window, run);
+    ASSERT_TRUE(view->validating());
+    ASSERT_TRUE(QTest::qWaitFor([&] { return completed() > 1 || !view->validating(); }, 120000));
+    ASSERT_TRUE(view->validating()) << view->validationError().toStdString();
+    saveScreenshot(window, "validation-en");
+    click(window, close);
+    ASSERT_TRUE(QTest::qWaitFor([&] { return !view->validating(); }));
+    EXPECT_EQ(completed(), 2);
+    EXPECT_EQ(view->validationRows()[0].toMap(), first);
+    EXPECT_EQ(view->result(), original);
+    EXPECT_EQ(view->forceSeries(), history);
+    view->startValidation();
+    ASSERT_TRUE(view->validating());
+    view->simulate(0, {}, 500, 300, 200, 0, 0, 0, 10);
+    ASSERT_TRUE(QTest::qWaitFor([&] { return !view->running(); }));
+    EXPECT_FALSE(view->validating());
+    EXPECT_EQ(completed(), 2);
+    EXPECT_EQ(view->validationRows()[0].toMap(), first);
+    EXPECT_TRUE(warnings.empty()) << warnings.join("\n").toStdString();
+}
+
 TEST(Viewer, Window)
 {
     QStringList warnings;
