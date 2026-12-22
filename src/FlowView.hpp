@@ -53,6 +53,9 @@ class FlowView : public QQuickVTKItem
     };
     Q_ENUM(GridMode)
 
+    // Call before constructing QGuiApplication so Qt Quick and VTK share the same OpenGL format.
+    static void configureGraphics();
+
     explicit FlowView(QQuickItem* parent = nullptr);
     ~FlowView() override;
 

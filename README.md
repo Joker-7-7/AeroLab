@@ -102,6 +102,8 @@ An amber warning indicates that step-to-step changes may inflate the drag standa
 
 AeroLab requires CMake 3.24 or later. The local build was tested with MSVC 2022 x64, Qt 6.11.0, VTK 9.5 with `GUISupportQtQuick`, and GoogleTest 1.17 built from source. Use `CMAKE_PREFIX_PATH` or the `QT6DIR`, `VTK_DIR`, and `GTest_DIR` environment variables to help CMake find the packages. To run tests on Windows, add the directories containing the Qt and VTK DLLs to `PATH`.
 
+The viewer requests desktop [OpenGL 4.6 Core](https://registry.khronos.org/OpenGL-Refpages/) for Qt Quick and VTK. On macOS it requests [OpenGL 4.1 Core](https://developer.apple.com/videos/play/wwdc2020/10631/?time=1481), the highest native version. The [actual context](https://doc.qt.io/qt-6/qopenglcontext.html#format) depends on the graphics driver. Run `ctest --test-dir build -C Release -R Viewer.OpenGL -V` to see the requested and active versions.
+
 Run these PowerShell commands from the project root. Adjust `GTEST_SOURCE_DIR` to point to your local GoogleTest source tree.
 
 ```powershell
@@ -114,7 +116,7 @@ cmake --install build --config Release --prefix "$PWD/build/AeroLab"
 
 You can omit `GTEST_SOURCE_DIR` if you have GoogleTest installed for the selected build configuration. The package on the test machine included only Debug libraries, so the Release build used GoogleTest sources. Set `-DBUILD_TESTING=OFF` to build without GoogleTest or Qt Test. Set `-DBUILD_GUI=OFF` to build the solver and its tests without the graphical interface. When OpenMP is available, the solver uses up to eight threads.
 
-The `Viewer.Window`, `Viewer.Language`, `Viewer.GridStudy`, `Viewer.Validation` and `Scene.ForceVectors` tests require a graphical session. Pass `-LE gui` to CTest to skip them. Set `AEROLAB_SCREENSHOTS` to an existing directory to save screenshots from the GUI tests. The three `Resolution/SphereGrid` tests and `Viewer.GridStudy` run full simulations, including the Fine preset.
+The `Viewer.OpenGL`, `Viewer.Window`, `Viewer.Language`, `Viewer.GridStudy`, `Viewer.Validation` and `Scene.ForceVectors` tests require a graphical session. Pass `-LE gui` to CTest to skip them. Set `AEROLAB_SCREENSHOTS` to an existing directory to save screenshots from the GUI tests. The three `Resolution/SphereGrid` tests and `Viewer.GridStudy` run full simulations, including the Fine preset.
 
 If the Windows test executable cannot locate Qt plugins or QML imports, set these paths in the test shell. `QT6DIR` must point to the Qt installation used for the build.
 

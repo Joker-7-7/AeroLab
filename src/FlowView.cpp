@@ -2,6 +2,7 @@
 
 #include <QLocale>
 #include <QSaveFile>
+#include <QSurfaceFormat>
 #include <QTextStream>
 
 #include <algorithm>
@@ -45,6 +46,21 @@ QString sensitivityName(flow::GridSensitivity value)
     Q_UNREACHABLE();
 }
 } // namespace
+
+void FlowView::configureGraphics()
+{
+    QQuickVTKItem::setGraphicsApi();
+    // Keep VTK's framebuffer settings and override its default context version.
+    auto format = QSurfaceFormat::defaultFormat();
+    format.setRenderableType(QSurfaceFormat::OpenGL);
+    format.setProfile(QSurfaceFormat::CoreProfile);
+#if defined(Q_OS_MACOS)
+    format.setVersion(4, 1); // Highest native OpenGL version on macOS.
+#else
+    format.setVersion(4, 6);
+#endif
+    QSurfaceFormat::setDefaultFormat(format);
+}
 
 FlowView::FlowView(QQuickItem* parent) : QQuickVTKItem(parent)
 {

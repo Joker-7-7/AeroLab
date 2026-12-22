@@ -4,9 +4,17 @@
 #include <QQmlApplicationEngine>
 #include <QQuickStyle>
 
+#ifdef Q_OS_WIN
+extern "C"
+{
+    __declspec(dllexport) int NvOptimusEnablement = 1;
+    __declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
+}
+#endif
+
 int main(int argc, char* argv[])
 {
-    QQuickVTKItem::setGraphicsApi();
+    FlowView::configureGraphics();
     QGuiApplication app(argc, argv);
     QCoreApplication::setOrganizationName("AeroLab");
     QCoreApplication::setApplicationName("AeroLab");

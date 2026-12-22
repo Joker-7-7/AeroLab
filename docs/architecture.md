@@ -22,6 +22,11 @@ requires VTK.
 | [Scene.cpp](../src/Scene.cpp) | Own the VTK rendering state, apply display options and control the camera |
 | [Main.cpp](../src/Main.cpp), [Main.qml](../qml/Main.qml) | Start Qt, register the view and compose the interface |
 
+Both the viewer and its tests call `FlowView::configureGraphics` before
+constructing `QGuiApplication`. It selects the Qt Quick backend through
+VTK, then applies the [OpenGL version](../README.md#building-and-testing)
+to the default surface format while preserving VTK's framebuffer settings.
+
 ## One simulation
 
 1. On the GUI thread, `FlowView::simulate` converts millimeters to meters

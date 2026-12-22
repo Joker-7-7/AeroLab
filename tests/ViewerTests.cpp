@@ -6,11 +6,13 @@
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QLocale>
+#include <QOpenGLContext>
 #include <QQmlApplicationEngine>
 #include <QQuickStyle>
 #include <QQuickWindow>
 #include <QSettings>
 #include <QSignalSpy>
+#include <QSurfaceFormat>
 #include <QTemporaryDir>
 #include <QTest>
 #include <vtkActorCollection.h>
@@ -20,7 +22,10 @@
 #include <vtkRenderWindow.h>
 
 #include <cmath>
+#include <iostream>
 #include <numbers>
+#include <optional>
+#include <utility>
 
 namespace
 {
@@ -231,6 +236,40 @@ TEST(Scene, ForceVectors)
     state.force = {};
     scene->show(state, options);
     EXPECT_FALSE(overlay->GetDraw());
+}
+
+TEST(Viewer, OpenGL)
+{
+    const auto requested = QSurfaceFormat::defaultFormat();
+    EXPECT_EQ(requested.renderableType(), QSurfaceFormat::OpenGL);
+    EXPECT_EQ(requested.profile(), QSurfaceFormat::CoreProfile);
+#if defined(Q_OS_MACOS)
+    EXPECT_EQ(requested.version(), std::make_pair(4, 1));
+#else
+    EXPECT_EQ(requested.version(), std::make_pair(4, 6));
+#endif
+
+    std::optional<QSurfaceFormat> actual;
+    QQuickWindow window;
+    window.resize(320, 240);
+    auto* view = new FlowView(window.contentItem());
+    view->setSize(window.size());
+    // VTK dispatch runs on the render thread with the GUI thread blocked.
+    view->dispatch_async([&actual](vtkRenderWindow*, QQuickVTKItem::vtkUserData) {
+        if (const auto* context = QOpenGLContext::currentContext())
+        {
+            actual = context->format();
+        }
+    });
+    window.show();
+    ASSERT_TRUE(QTest::qWaitForWindowExposed(&window, 10000));
+    ASSERT_TRUE(QTest::qWaitFor([&] { return actual.has_value(); }));
+    std::cout << "OpenGL requested " << requested.majorVersion() << '.' << requested.minorVersion()
+              << ", active " << actual->majorVersion() << '.' << actual->minorVersion() << '\n';
+    EXPECT_EQ(window.rendererInterface()->graphicsApi(), QSGRendererInterface::OpenGL);
+    EXPECT_EQ(actual->renderableType(), QSurfaceFormat::OpenGL);
+    EXPECT_EQ(actual->profile(), QSurfaceFormat::CoreProfile);
+    EXPECT_GE(actual->version(), requested.version());
 }
 
 TEST(Viewer, Language)
@@ -998,7 +1037,7 @@ TEST(Viewer, Window)
 
 int main(int argc, char** argv)
 {
-    QQuickVTKItem::setGraphicsApi();
+    FlowView::configureGraphics();
     QGuiApplication app(argc, argv);
     QTemporaryDir settings;
     if (!settings.isValid())
