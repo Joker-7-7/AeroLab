@@ -1,0 +1,164 @@
+# Using AeroLab
+
+[Download and first run](../README.md) · [Force history](#force-history)
+· [Grid checks](#grid-and-precision-checks) · [Comparing grids](#comparing-grids)
+
+## Load a model
+
+Choose **Sphere**, **Cube** or **Box**, or drop a closed ASCII or binary STL
+into the viewport. The **STL** button opens a file picker. Enter dimensions
+in millimeters. For an STL, set **Largest dimension** and AeroLab scales the
+other two axes proportionally. Vertices on shared edges must coincide.
+Repair self-intersections before importing.
+
+Try [Nozzle.stl](../examples/Nozzle.stl) at **1000 mm** and **12 m/s**.
+Leave both angles at zero to align the flow with the channel. The Windows ZIP
+includes the nozzle in `examples`. On macOS, open **Show Package Contents**
+on `AeroLab.app` and look in `Contents/Resources/examples`.
+
+To see the [forces on the Manta wing](../examples/MantaForces.png), load
+[Manta.stl](../examples/Manta.stl) with the same size, speed and angles.
+Select **Medium** and enable **Local refinement ×2**. Turn off **Streamlines**
+and leave **Forces** on to see the drag and lift arrows.
+
+Changing dimensions, speed, angles or grid settings starts a new calculation.
+AeroLab remembers your choice of **English** or **Русский**. Switching
+language updates the number format while the calculation continues.
+
+## Read the flow
+
+Set **Speed** from 0 to 70 m/s. At zero angles, flow follows +X, positive
+side force points along +Y and positive lift along +Z. Positive **Azimuth**
+turns the flow toward +Y. Positive **Elevation** tilts it toward +Z.
+The force axes rotate with the flow.
+
+Drag to rotate, scroll to zoom, or reset the camera with **3D**, **Side**
+or **Top**. Changing the view, colors or animation reuses the current result.
+
+- **Vorticity** highlights local rotation, including shear layers.
+  Moving highlights follow the air. Turn off **Animation** for a still view.
+- **Pressure** shows static pressure relative to the inlet. Blue indicates
+  lower pressure and red higher pressure. The scale is symmetric about zero.
+- **Cₚ** uses a fixed scale from −1 to +1. More extreme values use the end
+  colors. The readout still shows the full range over the final fluid field.
+
+Click the selected color mode again for a single color.
+
+![Pressure builds in front of the sphere and falls in its wake](../examples/SpherePressure.png)
+
+*At 12 m/s, pressure around the 500 mm sphere ranges from −81.48 to
++103.50 Pa on the uniform Fast grid. The red arrow shows 11.51 N of
+mean drag (Cd = 0.665).*
+
+**Forces** shows drag in red, lift in green and side force in blue.
+**Total** shows their vector sum in yellow. All arrows share one scale and
+start at the bounding box center, which carries no information about the
+center of pressure. Zero components have no arrow. A single nonzero component
+turns yellow when **Total** is on.
+
+Leave **Reference area** empty to normalize Cd, Cl and Cy by projected area.
+To compare angles with one common area, enter a value in m². This immediately
+rescales the displayed coefficients. The forces, lift-to-drag ratio and
+reported projected area stay the same. Clear the field to restore the default.
+
+At zero speed, forces and relative pressure are zero. Coefficients and L/D
+are undefined. There are no force samples to plot or export.
+
+## Force history
+
+Choose **Box** and enter **500 × 300 × 200 mm**. Set **Azimuth** to **25°**
+and **Elevation** to **15°**. Use **12 m/s**, **Fast** and no local
+refinement. Open **Force history** when the run finishes.
+
+![The box has an early drag peak before the shaded averaging window](../examples/BoxForceHistory.png)
+
+*The startup peak falls outside the average. Over the shaded interval,
+mean drag is 11.03 N, lift is 2.56 N and side force is 1.97 N.*
+
+Select **Averaging window** to zoom into the shaded part of **Full run**.
+Click a legend entry to hide or restore a curve. Move the pointer across
+the plot to read individual samples.
+
+Use **CSV** in the top bar before starting another run. Restarting or
+cancelling clears the history and closes the plot. The export includes
+startup and uses a decimal point in either language.
+
+```csv
+sample,time_s,drag_N,side_force_N,lift_N,in_average
+```
+
+Samples start at 1. Each row gives the time at the end of a wall step and
+the signed forces in newtons. Filter on `in_average = 1` to reproduce the
+reported means and drag standard deviation. Local refinement records two
+samples per base step.
+
+If the mean shifts between halves of the averaging window, try a longer
+run. If drag alternates on consecutive steps, compare grid resolutions
+before interpreting the fluctuation as physical. See the
+[drag diagnostics](numerical-model.md#drag-diagnostics).
+
+## Grid and precision checks
+
+**Fast**, **Medium** and **Fine** use 10, 14 and 20 cells per model length.
+**Local refinement ×2** doubles resolution around the model, in channels
+and in the near wake. It costs memory and time. A 1 m model on refined
+Fine has 25 mm spacing near the wall.
+
+- **Thin geometry.** Compare thicknesses and gaps with the wall spacing.
+  A box thinner than two cells triggers a warning. A disconnected box
+  stops the run. A single STL shell split by the grid triggers a warning.
+- **Missing STL features.** Thin layers and unresolved patches can trigger
+  warnings. Every closed shell, including a cavity, must contribute at least
+  one resolved wall contact. Otherwise the run stops. Check the mesh and
+  increase resolution. Small details can still escape detection.
+- **Viscosity rounding.** An error above 5% in magnitude on either grid
+  triggers a warning. Positive values mean the represented viscosity is
+  too high. If rounding removes viscosity entirely, increase the base
+  resolution or reduce speed or size. Refining only the wall leaves the
+  base spacing unchanged.
+
+## Time convergence
+
+For automatic runs, grid comparison and validation, use a
+[development build](https://github.com/Joker-7-7/AeroLab/actions/workflows/ci.yml)
+or [build from source](../README.md#building-and-testing).
+
+One time window is roughly the time air takes to travel one model length
+at inlet speed. **Fixed** runs for six windows. **Auto ×2** allows up to
+six extra windows and **Auto ×4** up to eighteen. Automatic runs stop early
+if the steady flow checks pass. Progress then jumps to 100%.
+
+Open **Force history** for the [last three windows](numerical-model.md#time-convergence).
+Stable force statistics can coexist with a changing wake. **Step limit reached**
+means at least one steady flow check still failed. Inspect the history and
+compare resolutions before relying on a small force difference.
+
+## Comparing grids
+
+After a positive-speed run, **Compare grids** reuses the result and runs
+the other two presets with the same refinement and run length settings.
+Automatic runs may finish at different physical times. Keep the STL file
+unchanged throughout the comparison.
+
+Check the time diagnostics and warnings first. Then compare Cd, Cl and Cy.
+Each plot has its own scale. The comparison uses projected area even if
+you set a custom area in the main window. The headline reports the most
+[sensitive component](numerical-model.md#comparing-grids) from Medium to Fine.
+
+**Export CSV** saves one row per grid. It includes resolution, simulated
+time, warnings, forces, coefficients and changes from the preceding grid.
+The first row has no changes. Near-zero baselines have no percentage.
+The last row records trend reversals.
+
+Press **Escape** or **Cancel comparison** to keep the original scene and
+history. You can reopen a completed comparison until the next simulation.
+
+## Validating sphere drag
+
+Open **Validation** and select **Run validation**. The ten cases can take
+several minutes. The main simulation and its history stay intact.
+**Stop validation** or closing the dialog keeps completed rows for this
+session. **Resume** restarts the interrupted case. **Export CSV** saves
+completed rows while stopped. **Run again** replaces a complete report.
+
+See [reference results and command-line reproduction](validation.md).

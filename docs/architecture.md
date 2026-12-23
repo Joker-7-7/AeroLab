@@ -103,3 +103,26 @@ See the [field layout](numerical-model.md#field-layout) for the selection rules.
 and field processing. [ViewerTests](../tests/ViewerTests.cpp) covers Qt and
 VTK integration, including replacement runs, localization and rendering.
 The latter requires a graphical session.
+
+## Packaging and releases
+
+[CI](../.github/workflows/ci.yml) archives the project and GoogleTest once
+per run. The [platform jobs](../.github/workflows/test.yml) build and test
+Windows x64 and macOS arm64 packages from the same sources. See the workflow
+for toolchain versions and the [VTK configuration](../.github/ci/vtk.cmake)
+for enabled modules. Successful builds keep artifacts for seven days.
+
+- The [Windows ZIP](../.github/ci/package.ps1) includes the runtime DLLs,
+  plugins and sample nozzle. The [portable launcher](../.github/ci/portable.nsi)
+  extracts the same files into a temporary directory for each run and
+  removes them on normal exit.
+- The [macOS script](../.github/ci/package-macos.sh) bundles Qt and VTK,
+  verifies the ad hoc signature and launches the unpacked app with the
+  build-time libraries unavailable.
+
+To publish, update the version in [CMakeLists.txt](../CMakeLists.txt),
+commit it and push an annotated `vMAJOR.MINOR.PATCH` tag with release notes.
+Only a version tag push triggers [publication](../.github/workflows/publish.yml)
+after both platforms pass. GitHub generates notes for lightweight tags.
+The [release](https://github.com/Joker-7-7/AeroLab/releases) contains the
+three packages and `SHA256SUMS.txt`. Manual runs only build and test packages.

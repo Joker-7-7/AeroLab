@@ -1,8 +1,73 @@
-# Numerical model in the code
+# Numerical model
 
-The README describes the [equations and boundary conditions](../README.md#numerical-model)
-and reports [grid sensitivity](../README.md#grid-sensitivity). The contracts
-below explain how to interpret the data in [Flow.hpp](../src/Flow.hpp).
+AeroLab uses the lattice Boltzmann method on a three-dimensional grid.
+[Flow.hpp](../src/Flow.hpp) defines the inputs and results. See the
+[user guide](user-guide.md) for controls and the [reference runs](validation.md)
+for measured errors and grid sensitivity.
+
+## Equations and boundary conditions
+
+The D3Q19 lattice has 19 particle velocities per node. The solver
+reconstructs populations from moments up to second order using
+[Latt and Chopard’s regularization](https://arxiv.org/abs/physics/0506157)
+and a [local Smagorinsky model](https://www.openlb.net/DoxyGen/html/d7/dcf/collisionLES_8h_source.html)
+with a constant of 0.16. The underlying kinetic equation has a relaxation term.
+
+```text
+∂fᵢ/∂t + cᵢ · ∇fᵢ = −(fᵢ − fᵢᵉᵠ) / τ
+ρ = Σᵢ fᵢ                 ρu = Σᵢ cᵢ fᵢ
+```
+
+The physical air density is 1.225 kg/m³ and kinematic viscosity ν is
+1.5 × 10⁻⁵ m²/s. The Reynolds number is `Re = UL/ν`, where U is inlet
+speed and L is the largest model dimension.
+
+The grid aligns with the flow. In the standard 8L × 4L × 4L tunnel the body
+center lies 3L downstream of the inlet. The inlet and lateral faces use
+equilibrium distributions. The outlet copies the adjacent layer. In every
+mode, inlet speed ramps up over the first sixth of the fixed duration.
+
+### Wall treatment
+
+[Geometry](../src/Geometry.cpp) treats surface nodes, edges and vertices
+as solid. Built-in shapes use analytic geometry. For STL meshes,
+`vtkPolyDataToImageStencil` fills the interior and `vtkStaticCellLocator`
+locates surface points within about 1.2 × 10⁻⁷ L to allow for float vertices.
+
+The finest active grid records the first surface contact along each link
+from fluid to solid. Every STL link must resolve and every edge-connected
+shell must supply a contact. The code flags shells supported by only one
+layer along any axis. It also checks for surface patches within half a voxel
+diagonal of a node surrounded by two layers of the same material.
+
+The solver uses [quadratic Bouzidi bounce-back](https://doi.org/10.1063/1.1399290).
+Narrow gaps fall back to linear interpolation or halfway reflection.
+A [local mass correction](https://doi.org/10.1103/PhysRevE.97.043305) adds
+the incident minus reflected population to the rest population, which
+carries zero momentum.
+
+As the effective relaxation time approaches 0.5, the collision factor
+approaches −1. Stress can then alternate in sign with little decay.
+At each wall-adjacent fluid node the solver averages the newly relaxed
+non-equilibrium stress with the previously stored tensor, initially zero.
+It does this once per wall step on both grid modes. Density, momentum,
+acceleration and wall impulses retain their own time steps. The filter
+preserves constant stress but can damp rapid transients and shift mean loads.
+
+### Local refinement
+
+The fixed fine block extends at least 1L upstream, 1.5L downstream and
+0.5L to each side of the model. Geometry, angle and preset determine its
+bounds. Each base step covers two fine steps. Both grids use the same
+velocity scale. Fine lattice shear viscosity is twice the base value.
+Each substep follows its own interval on the cubic inlet ramp.
+
+[Grid coupling](../src/Refinement.cpp) interpolates the coarse prediction
+onto the fine ghost layer. The end of the step uses this prediction and
+the midpoint averages it with the previous boundary. Synchronization
+averages eight children per parent in two overlapping layers. Each transfer
+rescales the non-equilibrium component. Flux can differ across the
+interface, which can [disturb vortices leaving the block](https://arxiv.org/abs/2004.11863).
 
 ## Units and frames
 
@@ -39,9 +104,38 @@ node counts can have different solid masks.
   For a valid domain, `pressureRange` rejects a field of the wrong size with
   `std::invalid_argument("FieldSizeMismatch")`.
 
+## Forces and pressure
+
+The [momentum exchange](https://cui.unige.ch/~chopard/CA/aDupuisPhD.pdf#page=95)
+on a stationary wall link is the sum of incident and reflected populations
+times the incident lattice velocity. The conversion factor to newtons is
+`ρ Δx² (U/uₗ)²`, where ρ is physical air density and uₗ is lattice inlet
+speed. The lateral axis follows increasing azimuth and the up axis follows
+increasing elevation. At vertical incidence the azimuth still sets the
+lateral axis.
+
+Divide each mean force by `qS` to obtain Cd, Cl or Cy, with dynamic
+pressure `q = ½ρU²` and reference area S. By default S is the projected
+area normal to the flow. Built-in shapes have analytic areas. STL models
+use a 512 × 512 silhouette independent of the flow grid. The
+[lift-to-drag ratio](https://www1.grc.nasa.gov/beginners-guide-to-aeronautics/lift-to-drag-ratio/)
+is signed mean lift divided by mean drag and is undefined at zero drag.
+
+With unit inlet density and local density ρₗ in lattice units,
+[lattice pressure](https://openlb.gitlab.io/release/content/05_simulation_models.html)
+converts to pascals as `p − p∞ = (ρₗ − 1) ρ (U/uₗ)² / 3`.
+The [pressure coefficient](https://ocw.mit.edu/courses/2-23-hydrofoils-and-propellers-spring-2007/6f698ed019180565602e04d6a7a71856_kerwin_notes.pdf#page=34)
+is `Cₚ = (p − p∞) / q`. At 12 m/s, q is 88.2 Pa, so −44.1 Pa gives Cₚ = −0.5.
+
+Streamlines follow the latest velocity field using midpoint integration
+and trilinear interpolation. Extra seeds behind the body reveal recirculation.
+The default color represents `|∇×u|L/U`. Midpoint speed sets segment travel
+time, including in reverse flow. Playback scales with the square root of
+inlet speed, so quadrupling the speed doubles the animation rate.
+
 ## Time convergence
 
-The [run length controls](../README.md#time-convergence) set the number of
+The [run length controls](user-guide.md#time-convergence) set the number of
 extra windows allowed by `solve`. For a fixed run of B base steps, a window
 has W = floor(B / 6) base steps. The first decision is at B and later
 decisions are W steps apart. The maximum is B + `maxExtraWindows` × W.
@@ -70,15 +164,31 @@ cancellation leave `Result::convergence` empty.
   boundaries impose zero normal velocity. This instantaneous mismatch can
   include transient storage and gives no measure of local interface leakage.
 
-The [thresholds](../README.md#time-convergence) screen for changes on the
-scale of a hundredth of a force coefficient and a percent of inlet mass
-flow. The velocity check uses a tighter fraction because the wake occupies
-only part of the averaging volume. Each of the two comparisons must pass.
-Stable force statistics alone do not stop automatic extension.
+Force statistics are stable when the mean and standard deviation each
+change by at most 0.01 in coefficient units. A steady flow also requires
+peak standard deviation at most 0.01, RMS velocity change at most 0.1%
+of U and mass flow mismatch at most 1%. Both comparisons must pass.
+These limits use projected area even when the viewer displays coefficients
+for a custom area. A short observation can miss slower transients.
 
 The last 2W steps of the completed run define the reported force means,
 drag fluctuation and `inAverage` flags. The older window used for comparison
 does not enter those loads.
+
+### Drag diagnostics
+
+[Force history](user-guide.md#force-history) retains the original samples.
+Each diagnostic uses only the averaging window and triggers a warning
+when its measure exceeds both half the drag standard deviation σ and 5%
+of the absolute mean drag.
+
+- **Drift** measures the absolute difference between the means of two
+  equal halves. Discard an unmatched middle sample. Each half needs at
+  least two samples.
+- **Alternation** measures the RMS of `(2b − a − c) / 4` over consecutive
+  triples of drag samples. The expression cancels linear drift and recovers
+  the signed amplitude of a period-two oscillation. At least two triples
+  are required.
 
 ## Comparing grids
 
@@ -90,11 +200,15 @@ or triangle indices invalidates the comparison. The projected area is
 independent of resolution and must agree across the series.
 
 For each component and adjacent pair, calculate |ΔF| in newtons and |ΔC|
-in projected-area coefficient units. When the preceding coefficient is
-large enough, the relative change is |ΔC| / |C_previous|. The
-[sensitivity bands](../README.md#comparing-grids) use a denominator floor
-near zero to avoid unstable percentages. A reversal requires opposite
-signed changes, both at least as large as the absolute low-band boundary.
+in projected-area coefficient units. The [comparison](user-guide.md#comparing-grids)
+classifies changes by the magnitude of the preceding coefficient.
+
+- At or above 0.1, divide |ΔC| by the preceding magnitude. A change below
+  2% is low, from 2% through 5% moderate and above 5% high.
+- Below 0.1, omit the percentage and use absolute limits of 0.002 and 0.005
+  with the same boundary rules.
+
+A trend reversal requires opposite signed changes of at least 0.002 each.
 
 The force means retain the [time windows](#time-convergence) of the
 individual solves. Statistical stability and steady flow are separate
@@ -103,7 +217,7 @@ inferred from the three samples.
 
 ## Sphere drag validation
 
-The [validation series](../README.md#physical-validation) uses the same
+The [validation series](validation.md#sphere-drag-at-low-reynolds-numbers) uses the same
 solver and wall treatment as interactive runs. Set D = Re ν / U with air
 kinematic viscosity ν and U = 0.1 m/s. The reported drag coefficient uses
 the mean force over the final averaging interval and area πD²/4. Use the
@@ -139,16 +253,19 @@ has the smaller target τ when local refinement is enabled.
 `ν_stored = (τ − 0.5) / 3` and `ν_target = u_l N / Re`, where `u_l` is the
 solver's lattice inlet speed and `N` is that grid's cells per reference length.
 The comparison uses double precision and excludes the Smagorinsky contribution.
-The [warning](../README.md#grid-and-precision-checks) leaves the time stepping
+The [warning](user-guide.md#grid-and-precision-checks) leaves the time stepping
 and reported physical Reynolds number unchanged. Zero speed and cancellation
 leave the diagnostic empty.
 
-The [grid checks](../README.md#grid-and-precision-checks) use face and edge
+The [grid checks](user-guide.md#grid-and-precision-checks) use face and edge
 neighbours from D3Q19 to test connectivity. Corner contact alone cannot
 join two groups of solid nodes. The test only runs after domain validation
 has established a fluid layer around the solid mask.
 
-Use the following [core tests](../tests/FlowTests.cpp) as starting points.
+<details>
+<summary>Regression tests by numerical change</summary>
+
+These cases run in [FlowTests](../tests/FlowTests.cpp).
 
 | Change | Behavior to preserve | Test |
 |---|---|---|
@@ -167,6 +284,8 @@ Use the following [core tests](../tests/FlowTests.cpp) as starting points.
 | Grid coupling | Linear density transfer at both fine substeps | `Refinement.TransfersLinearDensityAcrossAllFacesAndHalfSteps` |
 | Force sampling | History reproduces reported means | `Solver.ForceHistoryCoversStartupAndReproducesReportedLoads` |
 | Pressure statistics | Ignore solids, covered parents and ghost nodes | `Visualization.PressureRangeExcludesSolidNodes`, `Refinement.PressureRangeUsesOnlyActiveFluidNodes` |
+
+</details>
 
 For timing comparisons, record the build configuration, hardware, thread
 count, geometry, speed, angles, resolution and refinement setting. Compare
