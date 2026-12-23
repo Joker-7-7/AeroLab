@@ -2,6 +2,105 @@
 <!DOCTYPE TS>
 <TS version="2.1" language="ru" sourcelanguage="en">
 <context>
+    <name>AngleReport</name>
+    <message>
+        <source>Elevation</source>
+        <translation>Угол подъёма</translation>
+    </message>
+    <message>
+        <source>Azimuth</source>
+        <translation>Азимут</translation>
+    </message>
+    <message>
+        <source>Angle</source>
+        <translation>Угол</translation>
+    </message>
+    <message>
+        <source>Drag, N</source>
+        <translation>Сопр., Н</translation>
+    </message>
+    <message>
+        <source>Lift, N</source>
+        <translation>Подъём, Н</translation>
+    </message>
+    <message>
+        <source>Side, N</source>
+        <translation>Боковая, Н</translation>
+    </message>
+    <message>
+        <source>Flow / warnings</source>
+        <translation>Поток и предупреждения</translation>
+    </message>
+    <message>
+        <source>Geometry</source>
+        <translation>Геометрия</translation>
+    </message>
+    <message>
+        <source>Viscosity</source>
+        <translation>Вязкость</translation>
+    </message>
+    <message>
+        <source>Drift</source>
+        <translation>Дрейф</translation>
+    </message>
+    <message>
+        <source>Oscillation</source>
+        <translation>Колебания</translation>
+    </message>
+    <message>
+        <source>Steady</source>
+        <translation>Установившийся поток</translation>
+    </message>
+    <message>
+        <source>Stable forces</source>
+        <translation>Силы стабильны</translation>
+    </message>
+    <message>
+        <source>Changing forces</source>
+        <translation>Силы меняются</translation>
+    </message>
+    <message>
+        <source>Polar · Cl vs Cd</source>
+        <translation>Поляра · Cl от Cd</translation>
+    </message>
+    <message>
+        <source>L/D is undefined at zero drag.</source>
+        <translation>При нулевом сопротивлении отношение L/D не определено.</translation>
+    </message>
+    <message>
+        <source>Calculating the first point…</source>
+        <translation>Расчёт первой точки…</translation>
+    </message>
+    <message>
+        <source>Run the sweep to plot the selected coefficient and the drag polar.</source>
+        <translation>Запустите серию, чтобы построить графики и поляру.</translation>
+    </message>
+    <message>
+        <source>Amber points have warnings or unconfirmed steady flow.</source>
+        <translation>Жёлтые точки — есть предупреждения или стационарность потока не подтверждена.</translation>
+    </message>
+    <message>
+        <source>Stop or close to keep completed points. A new simulation clears the sweep.</source>
+        <translation>При остановке и закрытии окна готовые точки сохраняются до нового основного расчёта.</translation>
+    </message>
+    <message>
+        <source>%1° · Running %2%</source>
+        <translation>%1° · Расчёт %2 %</translation>
+    </message>
+    <message>
+        <source>Area %1 m² · Time %2 s</source>
+        <translation>Проекция %1 м² · Время %2 с</translation>
+    </message>
+    <message>
+        <source>Running %1%</source>
+        <translation>Расчёт %1 %</translation>
+    </message>
+    <message>
+        <source>Waiting</source>
+        <translation>Ожидание</translation>
+    </message>
+</context>
+<context>
     <name>FlowError</name>
     <message>
         <source>Select an STL file.</source>
@@ -32,8 +131,12 @@
         <translation>В STL есть разрывы или неманифолдные рёбра. Нужна замкнутая модель.</translation>
     </message>
     <message>
-        <source>The STL geometry changed. Run the simulation again before comparing grids.</source>
-        <translation>Геометрия STL изменилась. Перед сравнением сеток повторите основной расчёт.</translation>
+        <source>The STL geometry changed. Run the main simulation again.</source>
+        <translation>Геометрия STL изменилась. Повторите основной расчёт.</translation>
+    </message>
+    <message>
+        <source>Choose an increasing range and a step that reaches the end exactly. The reference area must be positive.</source>
+        <translation>Задайте возрастающий диапазон, кратный шагу, и положительную опорную площадь.</translation>
     </message>
     <message>
         <source>Unknown shape.</source>
@@ -281,6 +384,10 @@
         <translation>Не удалось сохранить отчёт. Проверьте права на запись.</translation>
     </message>
     <message>
+        <source>Save angle sweep</source>
+        <translation>Сохранить серию по углам</translation>
+    </message>
+    <message>
         <source>mm</source>
         <translation>мм</translation>
     </message>
@@ -339,6 +446,10 @@
     <message>
         <source>AIRFLOW</source>
         <translation>ВОЗДУШНЫЙ ПОТОК</translation>
+    </message>
+    <message>
+        <source>Angle sweep</source>
+        <translation>Серия по углам</translation>
     </message>
     <message>
         <source>Speed</source>
@@ -675,6 +786,34 @@
     <message>
         <source>Resume</source>
         <translation>Продолжить</translation>
+    </message>
+    <message>
+        <source>Fixed reference area %1 m²</source>
+        <translation>Опорная площадь %1 м²</translation>
+    </message>
+    <message>
+        <source>Fixed at original projection %1 m²</source>
+        <translation>Опорная площадь по исходной проекции %1 м²</translation>
+    </message>
+    <message>
+        <source>Start</source>
+        <translation>Начало</translation>
+    </message>
+    <message>
+        <source>End</source>
+        <translation>Конец</translation>
+    </message>
+    <message>
+        <source>Step</source>
+        <translation>Шаг</translation>
+    </message>
+    <message>
+        <source>Stop sweep</source>
+        <translation>Остановить серию</translation>
+    </message>
+    <message>
+        <source>Run sweep</source>
+        <translation>Запустить серию</translation>
     </message>
     <message>
         <source>How the simulation works</source>

@@ -11,12 +11,14 @@ requires VTK.
 | [Geometry.cpp](../src/Geometry.cpp) | Validate settings, build the surface and grid masks, resolve wall intersections and compute projected area |
 | [Solver.cpp](../src/Solver.cpp), [Lattice.hpp](../src/Lattice.hpp) | Advance the flow, accumulate forces, extract fields and calculate result statistics |
 | [GridStudy.cpp](../src/GridStudy.cpp) | Reuse a completed case, run additional grids sequentially and compare mean loads |
+| [AngleStudy.cpp](../src/AngleStudy.cpp) | Validate the angle range and normalize each point on a fixed area |
 | [Validation.cpp](../src/Validation.cpp) | Define the sphere cases, run one case, compare drag and serialize completed results |
 | [Validate.cpp](../src/Validate.cpp) | Run the full series from the command line and write CSV to standard output |
 | [Refinement.cpp](../src/Refinement.cpp) | Transfer populations between the base and fine grids |
 | [Streamlines.cpp](../src/Streamlines.cpp) | Sample fields and trace streamlines |
 | [FlowView.cpp](../src/FlowView.cpp) | Adapt QML inputs, schedule and cancel work, publish results and export CSV files |
 | [GridReport.qml](../qml/GridReport.qml) | Plot coefficients, display force changes and surface warnings for a completed comparison |
+| [AngleReport.qml](../qml/AngleReport.qml) | Plot the angle sweep and drag polar, select points and show diagnostics |
 | [ValidationTable.qml](../qml/ValidationTable.qml) | Show reference values, active case progress and separate checks for steady flow and drag agreement |
 | [ForceChart.qml](../qml/ForceChart.qml) | Plot a snapshot of the completed force history and select visible samples and components |
 | [Scene.cpp](../src/Scene.cpp) | Own the VTK rendering state, apply display options and control the camera |
@@ -71,6 +73,17 @@ comparison. It never replaces the scene or the original force history.
 The GUI holds the [grid comparison](numerical-model.md#comparing-grids)
 until the next simulation. Cancelling a comparison invalidates its queued
 updates. Replacing the main run also discards the input and comparison.
+
+## Sweeping angles
+
+The [angle sweep](numerical-model.md#angle-sweep) shares the completed
+run's `GridStudyInput` with grid comparisons. Both use `sample` to reuse
+the original point or solve a new one and verify STL geometry. The view
+runs one sweep at a time on the same pool, mutually exclusive with grid
+comparison and validation. Each completed row is posted with its stop
+token. Only published rows count toward resume. The GUI retains them
+until the next main simulation or a replacement sweep. The original scene
+and history stay intact.
 
 ## Validating sphere drag
 

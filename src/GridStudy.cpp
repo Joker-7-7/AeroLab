@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <stdexcept>
 #include <stop_token>
@@ -20,6 +21,7 @@ GridSample gridSample(const Domain& d, const Result& r)
     {
         throw std::invalid_argument("InvalidSettings");
     }
+    const auto drift = r.dragDrift();
     return {.resolution = d.resolution,
             .wallResolution = d.fine ? d.fine->resolution : d.resolution,
             .steps = r.steps,
@@ -30,7 +32,10 @@ GridSample gridSample(const Domain& d, const Result& r)
             .stable = r.convergence->forceStatisticsStable(),
             .steady = r.convergence->steady(),
             .geometryWarning = d.stlResolutionWarning || d.thinBoxCells.has_value(),
-            .viscosityWarning = r.viscosityRounding && r.viscosityRounding->warning()};
+            .viscosityWarning = r.viscosityRounding && r.viscosityRounding->warning(),
+            .driftWarning = drift && drift->warning,
+            .oscillationWarning = r.dragOscillationWarning(),
+            .liftToDrag = r.liftToDrag};
 }
 } // namespace
 
@@ -106,6 +111,57 @@ GridStudyInput::GridStudyInput(const Settings& settings, const Domain& domain, c
     }
 }
 
+std::optional<GridSample> GridStudyInput::sample(int resolution, double azimuth, double elevation,
+                                                 std::stop_token stop,
+                                                 const std::function<void(int)>& report) const
+{
+    if (stop.stop_requested())
+    {
+        return std::nullopt;
+    }
+    if (resolution == original_.resolution && azimuth == settings_.azimuth &&
+        elevation == settings_.elevation)
+    {
+        return original_;
+    }
+    auto settings = settings_;
+    settings.resolution = resolution;
+    settings.azimuth = azimuth;
+    settings.elevation = elevation;
+    if (report)
+    {
+        report(0);
+        if (stop.stop_requested())
+        {
+            return std::nullopt;
+        }
+    }
+    const auto d = prepare(settings);
+    if (stop.stop_requested())
+    {
+        return std::nullopt;
+    }
+    // prepare reopens STL files. Compare in model coordinates, before alignment with the flow.
+    if (settings.shape == Shape::Stl &&
+        (d.surface->triangles != surface_->triangles ||
+         !std::ranges::equal(d.surface->vertices, surface_->vertices,
+                             [](Vec3 a, Vec3 b) { return a.x == b.x && a.y == b.y && a.z == b.z; })))
+    {
+        throw std::runtime_error("StudyModelChanged");
+    }
+    flow::Progress progress;
+    if (report)
+    {
+        progress = [&](int percent, const auto*) { report(percent); };
+    }
+    const auto r = solve(d, settings.speed, stop, progress, settings.maxExtraWindows);
+    if (stop.stop_requested())
+    {
+        return std::nullopt;
+    }
+    return gridSample(d, r);
+}
+
 std::optional<GridStudy> GridStudyInput::run(std::array<int, 3> resolutions, std::stop_token stop,
                                              Progress report) const
 {
@@ -114,52 +170,20 @@ std::optional<GridStudy> GridStudyInput::run(std::array<int, 3> resolutions, std
     {
         throw std::invalid_argument("InvalidSettings");
     }
-    auto settings = settings_;
     std::array<GridSample, 3> samples;
     for (std::size_t i = 0; i < resolutions.size(); ++i)
     {
-        if (stop.stop_requested())
-        {
-            return std::nullopt;
-        }
-        settings.resolution = resolutions[i];
-        if (settings.resolution == original_.resolution)
-        {
-            samples[i] = original_;
-            continue;
-        }
+        std::function<void(int)> progress;
         if (report)
         {
-            report(settings.resolution, 0);
-            if (stop.stop_requested())
-            {
-                return std::nullopt;
-            }
+            progress = [&](int percent) { report(resolutions[i], percent); };
         }
-        const auto d = prepare(settings);
-        if (stop.stop_requested())
+        const auto row = sample(resolutions[i], settings_.azimuth, settings_.elevation, stop, progress);
+        if (!row)
         {
             return std::nullopt;
         }
-        // prepare reopens STL files. Reject a changed mesh even if its projected area is identical.
-        if (settings.shape == Shape::Stl &&
-            (d.surface->triangles != surface_->triangles ||
-             !std::ranges::equal(d.surface->vertices, surface_->vertices,
-                                 [](Vec3 a, Vec3 b) { return a.x == b.x && a.y == b.y && a.z == b.z; })))
-        {
-            throw std::runtime_error("StudyModelChanged");
-        }
-        flow::Progress progress;
-        if (report)
-        {
-            progress = [&](int percent, const auto*) { report(settings.resolution, percent); };
-        }
-        const auto r = solve(d, settings.speed, stop, progress, settings.maxExtraWindows);
-        if (stop.stop_requested())
-        {
-            return std::nullopt;
-        }
-        samples[i] = gridSample(d, r);
+        samples[i] = *row;
     }
     return compareGrids(samples);
 }

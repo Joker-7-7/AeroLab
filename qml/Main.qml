@@ -126,6 +126,19 @@ ApplicationWindow {
         text: qsTr("Could not save the grid comparison. Check that the file is writable.")
     }
     FileDialog {
+        id: angleFile
+        title: qsTr("Save angle sweep")
+        fileMode: FileDialog.SaveFile
+        nameFilters: ["CSV (*.csv)"]
+        defaultSuffix: "csv"
+        onAccepted: if (!view.saveAngleStudy(selectedFile)) angleSaveError.open()
+    }
+    MessageDialog {
+        id: angleSaveError
+        title: qsTr("Save angle sweep")
+        text: qsTr("Could not save the report. Check that the file is writable.")
+    }
+    FileDialog {
         id: validationFile
         title: qsTr("Save validation report")
         fileMode: FileDialog.SaveFile
@@ -367,7 +380,7 @@ ApplicationWindow {
                     id: validationButton
                     objectName: "showValidation"
                     text: qsTr("Validation")
-                    enabled: !root.busy && !view.studying
+                    enabled: !root.busy && !view.studying && !view.sweeping
                     opacity: enabled ? 1 : 0.48
                     onClicked: validationDialog.open()
                     onEnabledChanged: if (!enabled) validationDialog.close()
@@ -376,7 +389,7 @@ ApplicationWindow {
                     id: compareButton
                     objectName: "compareGrids"
                     text: qsTr("Compare grids")
-                    enabled: root.ready && root.numbers.steps > 0
+                    enabled: root.ready && root.numbers.steps > 0 && !view.sweeping && !view.validating
                     opacity: enabled ? 1 : 0.48
                     onClicked: {
                         if (!view.gridStudy.rows) view.startGridStudy(root.resolutions)
@@ -558,7 +571,20 @@ ApplicationWindow {
                                 Label { text: qsTr("m²"); color: "#97a9be"; font.pixelSize: 13 }
                             }
                             Rule { Layout.topMargin: 5; Layout.bottomMargin: 4 }
-                            Caption { text: qsTr("AIRFLOW") }
+                            RowLayout {
+                                Layout.fillWidth: true
+                                Caption { text: qsTr("AIRFLOW") }
+                                Item { Layout.fillWidth: true }
+                                Action {
+                                    objectName: "showAngleStudy"
+                                    text: qsTr("Angle sweep")
+                                    implicitHeight: 29
+                                    enabled: root.ready && root.numbers.steps > 0 && !view.studying && !view.validating
+                                    opacity: enabled ? 1 : 0.48
+                                    onClicked: angleDialog.open()
+                                    onEnabledChanged: if (!enabled) angleDialog.close()
+                                }
+                            }
                             Parameter {
                                 id: speed
                                 objectName: "speed"
@@ -772,6 +798,7 @@ ApplicationWindow {
                             running: view.hasLines && view.linesVisible && view.animationEnabled && view.visible
                                      && root.visible && root.visibility !== Window.Minimized
                                      && !historyPlot.visible && !gridDialog.visible && !validationDialog.visible
+                                     && !angleDialog.visible
                             onTriggered: view.advanceFlow(frameTime)
                         }
                     }
@@ -1145,6 +1172,174 @@ ApplicationWindow {
                                 font.pixelSize: 12
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+
+    Dialog {
+        id: angleDialog
+        property int axis: FlowView.Elevation
+        readonly property bool tilt: axis === FlowView.Elevation
+        readonly property int limit: tilt ? 90 : 180
+        readonly property real area: referenceArea.value || root.numbers.area || 0
+        readonly property int count: view.angleCount(axis, sweepFirst.value, sweepLast.value, sweepStep.value, area)
+        readonly property var study: view.angleStudy
+        readonly property bool matches: study.axis === axis && study.first === sweepFirst.value
+            && study.last === sweepLast.value && study.step === sweepStep.value && study.referenceArea === area
+        readonly property int completed: angleReport.rows.length
+        anchors.centerIn: parent
+        modal: true
+        width: Math.min(1080, root.width - 40)
+        height: Math.min(736, root.height - 32)
+        padding: 20
+        closePolicy: Popup.CloseOnEscape
+        onClosed: view.cancelAngleStudy()
+        background: Rectangle { radius: 13; color: "#182535"; border.color: "#3f5166" }
+
+        contentItem: ColumnLayout {
+            spacing: 10
+            RowLayout {
+                Layout.fillWidth: true
+                Label {
+                    objectName: "angleStudyTitle"
+                    text: qsTr("Angle sweep")
+                    font.pixelSize: 21
+                    font.weight: Font.DemiBold
+                    color: "#edf6ff"
+                }
+                Label {
+                    Layout.fillWidth: true
+                    Layout.leftMargin: 8
+                    text: root.modelName + "   ·   " + speed.formattedValue + " " + qsTr("m/s")
+                    textFormat: Text.PlainText
+                    elide: Text.ElideMiddle
+                    color: "#a9bdd5"
+                }
+                Label {
+                    objectName: "sweepArea"
+                    color: "#b9cbdf"
+                    text: (referenceArea.value ? qsTr("Fixed reference area %1 m²")
+                                               : qsTr("Fixed at original projection %1 m²"))
+                        .arg(angleDialog.area.toLocaleString(root.locale, "g", 6))
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                enabled: !view.sweeping
+                opacity: enabled ? 1 : 0.65
+                spacing: 22
+                ColumnLayout {
+                    Layout.fillWidth: false
+                    Layout.preferredWidth: 145
+                    Action {
+                        objectName: "sweepElevation"
+                        Layout.fillWidth: true
+                        highlight: angleDialog.tilt
+                        text: qsTr("Elevation")
+                        onClicked: {
+                            angleDialog.axis = FlowView.Elevation
+                            sweepFirst.value = Math.max(-90, Math.min(90, sweepFirst.value))
+                            sweepLast.value = Math.max(-90, Math.min(90, sweepLast.value))
+                            sweepStep.value = Math.min(180, sweepStep.value)
+                        }
+                    }
+                    Action {
+                        objectName: "sweepAzimuth"
+                        Layout.fillWidth: true
+                        highlight: !angleDialog.tilt
+                        text: qsTr("Azimuth")
+                        onClicked: angleDialog.axis = FlowView.Azimuth
+                    }
+                }
+                Parameter {
+                    id: sweepFirst
+                    objectName: "sweepFirst"
+                    Layout.fillWidth: true
+                    Layout.preferredWidth: 220
+                    title: qsTr("Start")
+                    suffix: "°"
+                    minimum: -angleDialog.limit
+                    maximum: angleDialog.limit
+                    value: -10
+                }
+                Parameter {
+                    id: sweepLast
+                    objectName: "sweepLast"
+                    Layout.fillWidth: true
+                    Layout.preferredWidth: 220
+                    title: qsTr("End")
+                    suffix: "°"
+                    minimum: -angleDialog.limit
+                    maximum: angleDialog.limit
+                    value: 20
+                }
+                Parameter {
+                    id: sweepStep
+                    objectName: "sweepStep"
+                    Layout.fillWidth: true
+                    Layout.preferredWidth: 220
+                    title: qsTr("Step")
+                    suffix: "°"
+                    minimum: 1
+                    maximum: 2 * angleDialog.limit
+                    value: 2
+                }
+            }
+            AngleReport {
+                id: angleReport
+                objectName: "angleReport"
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                rows: angleDialog.matches ? angleDialog.study.rows : []
+                numberLocale: root.locale
+                elevation: angleDialog.tilt
+                first: sweepFirst.value
+                step: sweepStep.value
+                count: angleDialog.count
+                running: view.sweeping
+                progress: view.angleProgress
+            }
+            FlowError {
+                Layout.fillWidth: true
+                visible: !!code
+                code: !angleDialog.count ? "InvalidAngleSweep" : angleDialog.matches ? view.angleError : ""
+                wrapMode: Text.Wrap
+                color: "#fac674"
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Action {
+                    objectName: "saveAngleStudy"
+                    text: qsTr("Export CSV")
+                    enabled: !view.sweeping && angleDialog.completed > 0
+                    opacity: enabled ? 1 : 0.48
+                    onClicked: angleFile.open()
+                }
+                Label {
+                    Layout.leftMargin: 8
+                    color: "#7fe6d9"
+                    text: qsTr("%1 of %2 complete").arg(angleDialog.completed).arg(angleDialog.count)
+                }
+                Item { Layout.fillWidth: true }
+                Action {
+                    objectName: "closeAngleStudy"
+                    text: qsTr("Close")
+                    onClicked: angleDialog.close()
+                }
+                Action {
+                    objectName: "runAngleStudy"
+                    filled: true
+                    enabled: angleDialog.count > 0
+                    opacity: enabled ? 1 : 0.48
+                    text: view.sweeping ? qsTr("Stop sweep")
+                        : angleDialog.completed === 0 ? qsTr("Run sweep")
+                        : angleDialog.completed < angleDialog.count ? qsTr("Resume") : qsTr("Run again")
+                    onClicked: {
+                        if (view.sweeping) view.cancelAngleStudy()
+                        else view.startAngleStudy(angleDialog.axis, sweepFirst.value, sweepLast.value,
+                                                  sweepStep.value, angleDialog.area)
                     }
                 }
             }

@@ -1,4 +1,5 @@
 #include "FlowView.hpp"
+#include "AngleStudy.hpp"
 #include "Flow.hpp"
 #include "GridStudy.hpp"
 #include "Scene.hpp"
@@ -181,12 +182,18 @@ void FlowView::present(Snapshot snapshot)
     });
 }
 
-void FlowView::clearRun()
+bool FlowView::clearRun()
 {
     cancellation_.request_stop();
     pool_.clear();
     clearStudy();
     studyInput_.reset();
+    const bool hadAngles = angleSweep_.has_value();
+    angleSweep_.reset();
+    angleRows_.clear();
+    sweeping_ = false;
+    angleProgress_ = 0;
+    angleError_.clear();
     validating_ = false;
     validationProgress_ = 0;
     progress_ = 0;
@@ -194,6 +201,7 @@ void FlowView::clearRun()
     forceHistory_.clear();
     error_.clear();
     stlResolutionWarning_ = false;
+    return hadAngles;
 }
 
 void FlowView::clearStudy()
@@ -211,10 +219,14 @@ void FlowView::cancel()
     {
         return;
     }
-    clearRun();
+    const bool hadAngles = clearRun();
     running_ = false;
     present({snapshot_.surface, {}, false});
     emit statusChanged();
+    if (hadAngles)
+    {
+        emit angleStudyChanged();
+    }
 }
 
 QVariantMap FlowView::forceSeries() const
@@ -258,7 +270,7 @@ bool FlowView::saveForceHistory(const QUrl& file) const
 
 void FlowView::startGridStudy(const QList<int>& resolutions)
 {
-    if (!studyInput_ || studying_ || validating_)
+    if (!studyInput_ || studying_ || validating_ || sweeping_)
     {
         return;
     }
@@ -423,6 +435,179 @@ bool FlowView::saveGridStudy(const QUrl& file) const
     });
 }
 
+int FlowView::angleCount(SweepAxis axis, int first, int last, int step, double area) const
+{
+    return flow::AngleSweep{static_cast<flow::SweepAxis>(axis), first, last, step, area}.count();
+}
+
+void FlowView::startAngleStudy(SweepAxis axis, int first, int last, int step, double area)
+{
+    if (!studyInput_ || studying_ || validating_ || sweeping_)
+    {
+        return;
+    }
+    const flow::AngleSweep sweep{static_cast<flow::SweepAxis>(axis), first, last, step, area};
+    const int count = sweep.count();
+    if (!count)
+    {
+        if (angleError_ != "InvalidAngleSweep")
+        {
+            angleError_ = "InvalidAngleSweep";
+            emit statusChanged();
+        }
+        return;
+    }
+    const bool reset = angleSweep_ != sweep || static_cast<int>(angleRows_.size()) == count;
+    if (reset)
+    {
+        angleRows_.reserve(count);
+        angleRows_.clear();
+        angleSweep_ = sweep;
+    }
+    cancellation_.request_stop();
+    cancellation_ = std::stop_source{};
+    const auto stop = cancellation_.get_token();
+    sweeping_ = true;
+    angleProgress_ = 0;
+    angleError_.clear();
+    pool_.start([this, stop, sweep, count, input = *studyInput_, next = static_cast<int>(angleRows_.size())] {
+        try
+        {
+            const auto progress = [this, stop](int percent) {
+                post(stop, [this, percent] {
+                    if (angleProgress_ != percent)
+                    {
+                        angleProgress_ = percent;
+                        emit statusChanged();
+                    }
+                });
+            };
+            for (int i = next; i < count; ++i)
+            {
+                const auto row = sweep.run(input, i, stop, progress);
+                if (!row)
+                {
+                    return;
+                }
+                post(stop, [this, stop, result = *row, done = i + 1 == count] {
+                    angleRows_.push_back(result);
+                    sweeping_ = !done;
+                    angleProgress_ = done ? 100 : 0;
+                    emit angleStudyChanged();
+                    if (!stop.stop_requested())
+                    {
+                        emit statusChanged();
+                    }
+                });
+            }
+        }
+        catch (const std::exception& e)
+        {
+            post(stop, [this, error = QString::fromUtf8(e.what())] {
+                sweeping_ = false;
+                angleError_ = error;
+                emit statusChanged();
+            });
+        }
+    });
+    if (reset)
+    {
+        emit angleStudyChanged();
+    }
+    if (!stop.stop_requested())
+    {
+        emit statusChanged();
+    }
+}
+
+void FlowView::cancelAngleStudy()
+{
+    if (sweeping_)
+    {
+        cancellation_.request_stop();
+        pool_.clear();
+        sweeping_ = false;
+        angleProgress_ = 0;
+        emit statusChanged();
+    }
+}
+
+QVariantMap FlowView::angleStudy() const
+{
+    if (!angleSweep_)
+    {
+        return {};
+    }
+    QVariantList rows;
+    rows.reserve(angleRows_.size());
+    for (const auto& point : angleRows_)
+    {
+        const auto& g = point.grid;
+        QVariantMap row{{"azimuth", point.azimuth},
+                        {"elevation", point.elevation},
+                        {"area", g.area},
+                        {"time", g.time},
+                        {"drag", g.forces[0]},
+                        {"lift", g.forces[1]},
+                        {"sideForce", g.forces[2]},
+                        {"cd", point.coefficients[0]},
+                        {"cl", point.coefficients[1]},
+                        {"cy", point.coefficients[2]},
+                        {"stable", g.stable},
+                        {"steady", g.steady},
+                        {"geometryWarning", g.geometryWarning},
+                        {"viscosityWarning", g.viscosityWarning},
+                        {"driftWarning", g.driftWarning},
+                        {"oscillationWarning", g.oscillationWarning}};
+        if (g.liftToDrag)
+        {
+            row.insert("liftToDrag", *g.liftToDrag);
+        }
+        rows.append(row);
+    }
+    return {{"axis", static_cast<int>(angleSweep_->axis)},
+            {"first", angleSweep_->first},
+            {"last", angleSweep_->last},
+            {"step", angleSweep_->step},
+            {"referenceArea", angleSweep_->referenceArea},
+            {"rows", rows}};
+}
+
+bool FlowView::saveAngleStudy(const QUrl& file) const
+{
+    if (sweeping_ || !angleSweep_ || angleRows_.empty())
+    {
+        return false;
+    }
+    return saveCsv(file, [&](QTextStream& csv) {
+        csv << "azimuth_deg,elevation_deg,speed_m_s,base_cells_per_L,wall_cells_per_L,steps,time_s,"
+               "projected_area_m2,reference_area_m2,drag_N,lift_N,side_force_N,Cd,Cl,Cy,lift_to_drag,"
+               "stable,steady,geometry_warning,viscosity_warning,drift_warning,oscillation_warning\n";
+        for (const auto& point : angleRows_)
+        {
+            const auto& g = point.grid;
+            csv << point.azimuth << ',' << point.elevation << ',' << studyInput_->settings().speed << ','
+                << g.resolution << ',' << g.wallResolution << ',' << g.steps << ',' << g.time << ',' << g.area
+                << ',' << angleSweep_->referenceArea << ',';
+            for (double force : g.forces)
+            {
+                csv << force << ',';
+            }
+            for (double coefficient : point.coefficients)
+            {
+                csv << coefficient << ',';
+            }
+            if (g.liftToDrag)
+            {
+                csv << *g.liftToDrag;
+            }
+            csv << ',' << int(g.stable) << ',' << int(g.steady) << ',' << int(g.geometryWarning) << ','
+                << int(g.viscosityWarning) << ',' << int(g.driftWarning) << ',' << int(g.oscillationWarning)
+                << '\n';
+        }
+    });
+}
+
 QVariantList FlowView::validationRows() const
 {
     QVariantList rows;
@@ -461,7 +646,7 @@ QVariantList FlowView::validationRows() const
 
 void FlowView::startValidation()
 {
-    if (running_ || studying_ || validating_)
+    if (running_ || studying_ || validating_ || sweeping_)
     {
         return;
     }
@@ -559,7 +744,7 @@ void FlowView::simulate(int shape, const QUrl& file, double xMm, double yMm, dou
                                   .refine = mode == LocalRefinement,
                                   .maxExtraWindows = maxExtraWindows};
     const bool notify = !running_ || progress_ != 0 || stlResolutionWarning_;
-    clearRun();
+    const bool hadAngles = clearRun();
     cancellation_ = std::stop_source{};
     // Compress the inlet speed range for playback. Local speed ratios stay unchanged.
     playbackRate_ = std::sqrt(std::max(0.0, speed) / 12.0);
@@ -570,6 +755,10 @@ void FlowView::simulate(int shape, const QUrl& file, double xMm, double yMm, dou
     if (notify)
     {
         emit statusChanged();
+    }
+    if (hadAngles)
+    {
+        emit angleStudyChanged();
     }
 }
 

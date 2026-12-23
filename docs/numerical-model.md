@@ -192,7 +192,7 @@ of the absolute mean drag.
 
 ## Comparing grids
 
-[GridStudyInput](../src/GridStudy.hpp) varies only the base resolution.
+[GridStudyInput::run](../src/GridStudy.hpp) varies only the base resolution.
 The completed run supplies one sample. Each additional grid uses the
 same geometry, velocity, angles, refinement mode and extension budget.
 STL preparation reopens the file, so a change to the normalized vertices
@@ -214,6 +214,20 @@ The force means retain the [time windows](#time-convergence) of the
 individual solves. Statistical stability and steady flow are separate
 diagnostics. No order of accuracy or extrapolated continuum value is
 inferred from the three samples.
+
+## Angle sweep
+
+[AngleSweep](../src/AngleStudy.hpp) varies one flow angle in degrees.
+Each new direction rebuilds the domain in its own flow frame, including
+the local refinement block if enabled. The sweep reports forces in those
+rotating axes. Each solve starts independently and applies the same
+extension budget. Actual durations may differ.
+
+The sweep divides the three mean forces by the same `qS` at every angle.
+S comes from the user's reference area or the projected area of the
+original main run, even when that direction lies outside the range.
+The [time checks](#time-convergence) keep each point's own projected area.
+L/D uses the signed mean forces and is absent at zero drag.
 
 ## Sphere drag validation
 

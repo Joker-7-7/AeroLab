@@ -1,5 +1,6 @@
 #pragma once
 
+#include "AngleStudy.hpp"
 #include "Flow.hpp"
 #include "GridStudy.hpp"
 #include "Scene.hpp"
@@ -38,6 +39,10 @@ class FlowView : public QQuickVTKItem
     Q_PROPERTY(int studyProgress READ studyProgress NOTIFY statusChanged)
     Q_PROPERTY(QString studyError READ studyError NOTIFY statusChanged)
     Q_PROPERTY(QVariantMap gridStudy READ gridStudy NOTIFY statusChanged)
+    Q_PROPERTY(bool sweeping READ sweeping NOTIFY statusChanged)
+    Q_PROPERTY(int angleProgress READ angleProgress NOTIFY statusChanged)
+    Q_PROPERTY(QString angleError READ angleError NOTIFY statusChanged)
+    Q_PROPERTY(QVariantMap angleStudy READ angleStudy NOTIFY angleStudyChanged)
     Q_PROPERTY(bool validating READ validating NOTIFY statusChanged)
     Q_PROPERTY(int validationProgress READ validationProgress NOTIFY statusChanged)
     Q_PROPERTY(QString validationError READ validationError NOTIFY statusChanged)
@@ -77,6 +82,13 @@ class FlowView : public QQuickVTKItem
     };
     Q_ENUM(GridMode)
 
+    enum SweepAxis : int
+    {
+        Elevation = static_cast<int>(flow::SweepAxis::Elevation),
+        Azimuth = static_cast<int>(flow::SweepAxis::Azimuth)
+    };
+    Q_ENUM(SweepAxis)
+
     // Call before constructing QGuiApplication so Qt Quick and VTK share the same OpenGL format.
     static void configureGraphics();
 
@@ -98,6 +110,10 @@ class FlowView : public QQuickVTKItem
     int studyProgress() const noexcept { return studyProgress_; }
     QString studyError() const { return studyError_; }
     [[nodiscard]] QVariantMap gridStudy() const;
+    bool sweeping() const noexcept { return sweeping_; }
+    int angleProgress() const noexcept { return angleProgress_; }
+    QString angleError() const { return angleError_; }
+    [[nodiscard]] QVariantMap angleStudy() const;
     bool validating() const noexcept { return validating_; }
     int validationProgress() const noexcept { return validationProgress_; }
     QString validationError() const { return validationError_; }
@@ -117,6 +133,12 @@ class FlowView : public QQuickVTKItem
     Q_INVOKABLE void startGridStudy(const QList<int>& resolutions);
     Q_INVOKABLE void cancelGridStudy();
     [[nodiscard]] Q_INVOKABLE bool saveGridStudy(const QUrl& file) const;
+    // Inclusive range in whole degrees, fixed area in m². An unchanged partial sweep resumes in place.
+    [[nodiscard]] Q_INVOKABLE int angleCount(SweepAxis axis, int first, int last, int step,
+                                             double area) const;
+    Q_INVOKABLE void startAngleStudy(SweepAxis axis, int first, int last, int step, double area);
+    Q_INVOKABLE void cancelAngleStudy();
+    [[nodiscard]] Q_INVOKABLE bool saveAngleStudy(const QUrl& file) const;
     // Independent sphere cases. Resume from the first unfinished case after cancellation.
     Q_INVOKABLE void startValidation();
     Q_INVOKABLE void cancelValidation();
@@ -126,6 +148,7 @@ class FlowView : public QQuickVTKItem
 
   signals:
     void statusChanged();
+    void angleStudyChanged();
     void validationRowsChanged();
     void displayChanged();
 
@@ -136,7 +159,8 @@ class FlowView : public QQuickVTKItem
   private:
     [[nodiscard]] Display displayOptions() const noexcept;
     void present(Snapshot snapshot);
-    void clearRun();
+    // Returns whether the caller needs to notify angleStudyChanged after the transition.
+    [[nodiscard]] bool clearRun();
     void clearStudy();
     // Apply on the GUI thread only if the originating job is still current.
     // The update owns its inputs and emits the notifications for the values it changes.
@@ -167,6 +191,11 @@ class FlowView : public QQuickVTKItem
     int studyResolution_ = 0;
     int studyProgress_ = 0;
     QString studyError_;
+    std::optional<flow::AngleSweep> angleSweep_;
+    std::vector<flow::AngleSample> angleRows_;
+    bool sweeping_ = false;
+    int angleProgress_ = 0;
+    QString angleError_;
     std::vector<flow::SphereComparison> validation_;
     bool validating_ = false;
     int validationProgress_ = 0;

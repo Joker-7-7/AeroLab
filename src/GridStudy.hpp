@@ -24,6 +24,9 @@ struct GridSample
     bool steady = false;
     bool geometryWarning = false;
     bool viscosityWarning = false;
+    bool driftWarning = false;
+    bool oscillationWarning = false;
+    std::optional<double> liftToDrag;
 };
 
 enum class GridSensitivity
@@ -58,6 +61,13 @@ class GridStudyInput
   public:
     // Capture a completed positive-speed run. Only the surface and scalar results survive.
     GridStudyInput(const Settings& settings, const Domain& domain, const Result& result);
+
+    [[nodiscard]] const Settings& settings() const noexcept { return settings_; }
+    // Vary only the resolution and flow direction (degrees). Reuse the original point without progress
+    // callbacks. Other points check the original STL and release their fields before returning.
+    [[nodiscard]] std::optional<GridSample> sample(int resolution, double azimuth, double elevation,
+                                                   std::stop_token stop = {},
+                                                   const std::function<void(int)>& report = {}) const;
 
     // Report base resolution and percent for each additional solve. Cancellation returns no study.
     using Progress = std::function<void(int resolution, int percent)>;

@@ -1,3 +1,4 @@
+#include "AngleStudy.hpp"
 #include "Flow.hpp"
 #include "GridStudy.hpp"
 #include "Lattice.hpp"
@@ -1487,6 +1488,102 @@ TEST(Refinement, StreamlinesUseLocalValuesAndCannotCrossFineWalls)
     EXPECT_THROW(trace(d, velocity, 1), std::invalid_argument);
 }
 
+TEST(AngleStudy, RequiresReachableEndpointsAndPositiveFixedArea)
+{
+    AngleSweep sweep{SweepAxis::Elevation, -10, 20, 2, 0.125};
+    EXPECT_EQ(sweep.count(), 16);
+    sweep.step = 4;
+    EXPECT_EQ(sweep.count(), 0);
+    sweep = {SweepAxis::Azimuth, -180, 180, 1, 0.125};
+    EXPECT_EQ(sweep.count(), 361);
+    sweep.axis = SweepAxis::Elevation;
+    EXPECT_EQ(sweep.count(), 0);
+    sweep = {SweepAxis::Elevation, -90, 90, 180, 0.125};
+    EXPECT_EQ(sweep.count(), 2);
+    for (const int step : {0, -1, 181, std::numeric_limits<int>::max()})
+    {
+        sweep.step = step;
+        EXPECT_EQ(sweep.count(), 0);
+    }
+    sweep.step = 1;
+    for (const double area :
+         {0., -1., std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity()})
+    {
+        sweep.referenceArea = area;
+        EXPECT_EQ(sweep.count(), 0);
+    }
+    sweep = {SweepAxis::Azimuth, std::numeric_limits<int>::min(), std::numeric_limits<int>::max(), 1, 1};
+    EXPECT_EQ(sweep.count(), 0);
+    sweep = {static_cast<SweepAxis>(-1), -5, 5, 1, 1};
+    EXPECT_EQ(sweep.count(), 0);
+}
+
+TEST(AngleStudy, ReusesOriginalAndNormalizesMirroredLoadsOnOneArea)
+{
+    Settings s{.shape = Shape::Box, .size = {1, 0.5, 0.5}, .resolution = 8};
+    for (const auto axis : {SweepAxis::Elevation, SweepAxis::Azimuth})
+    {
+        const bool tilt = axis == SweepAxis::Elevation;
+        SCOPED_TRACE(tilt ? "elevation" : "azimuth");
+        s.elevation = tilt ? -25 : 0;
+        s.azimuth = tilt ? 0 : -25;
+        s.refine = !tilt;
+        const auto d = prepare(s);
+        const auto r = solve(d, s.speed);
+        const GridStudyInput input(s, d, r);
+        const AngleSweep sweep{axis, -25, 25, 25, 0.5};
+        const auto negative = sweep.run(input, 0, {}, [](int) { ADD_FAILURE() << "Recomputed original"; });
+        ASSERT_TRUE(negative);
+        EXPECT_EQ(negative->grid.forces, (std::array{r.drag, r.lift, r.sideForce}));
+        EXPECT_EQ(negative->grid.liftToDrag, r.liftToDrag);
+        EXPECT_EQ(negative->grid.stable, r.convergence->forceStatisticsStable());
+        EXPECT_EQ(negative->grid.steady, r.convergence->steady());
+        const auto straight = sweep.run(input, 1);
+        const auto positive = sweep.run(input, 2);
+        ASSERT_TRUE(straight && positive);
+        EXPECT_DOUBLE_EQ(straight->grid.area, 0.25);
+        EXPECT_GT(positive->grid.area, straight->grid.area);
+        EXPECT_EQ(positive->azimuth, tilt ? 0 : 25);
+        EXPECT_EQ(positive->elevation, tilt ? 25 : 0);
+        const double tolerance = 0.005 * r.drag;
+        EXPECT_NEAR(positive->grid.forces[0], r.drag, tolerance);
+        EXPECT_NEAR(positive->grid.forces[tilt ? 1 : 2], -(tilt ? r.lift : r.sideForce), tolerance);
+        for (const auto* row : {&*negative, &*straight, &*positive})
+        {
+            EXPECT_EQ(row->grid.wallResolution, s.refine ? 16 : 8);
+            for (std::size_t i = 0; i < 3; ++i)
+            {
+                EXPECT_NEAR(row->coefficients[i] * 88.2 * 0.5, row->grid.forces[i], 1e-10);
+            }
+        }
+    }
+}
+
+TEST(AngleStudy, RejectsBadIndexAndCancelsWithoutPartialPoint)
+{
+    Settings s{.shape = Shape::Box, .azimuth = 15, .resolution = 6, .maxExtraWindows = 1};
+    const auto d = prepare(s);
+    const GridStudyInput input(s, d, solve(d, s.speed, {}, {}, s.maxExtraWindows));
+    const AngleSweep sweep{SweepAxis::Elevation, 0, 5, 5, d.area};
+    EXPECT_THROW(static_cast<void>(sweep.run(input, -1)), std::invalid_argument);
+    EXPECT_THROW(static_cast<void>(sweep.run(input, 2)), std::invalid_argument);
+    std::stop_source stop;
+    EXPECT_FALSE(sweep.run(input, 1, stop.get_token(), [&](int percent) {
+        if (percent == 5)
+        {
+            stop.request_stop();
+        }
+    }));
+    EXPECT_TRUE(stop.stop_requested());
+    EXPECT_FALSE(sweep.run(input, 0, stop.get_token()));
+    const auto resumed = sweep.run(input, 1);
+    ASSERT_TRUE(resumed);
+    EXPECT_EQ(resumed->azimuth, 15);
+    EXPECT_EQ(resumed->elevation, 5);
+    const int nominal = static_cast<int>(std::ceil(6.0 * s.resolution / 0.055));
+    EXPECT_EQ(resumed->grid.steps, nominal + nominal / 6);
+}
+
 TEST(GridStudy, ComparesAdjacentLoadsAndUsesAbsoluteBandsNearZero)
 {
     std::array<GridSample, 3> samples{};
@@ -1633,6 +1730,8 @@ TEST(GridStudy, RejectsChangedStlBetweenResolutions)
     }));
     EXPECT_TRUE(stop.stop_requested());
     write(300); // Unchanged frontal area.
+    const AngleSweep sweep{SweepAxis::Azimuth, 0, 30, 30, d.area};
+    EXPECT_THROW(static_cast<void>(sweep.run(input, 1)), std::runtime_error);
     try
     {
         static_cast<void>(input.run({6, 7, 8}));

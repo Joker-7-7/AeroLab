@@ -1,7 +1,7 @@
 # Using AeroLab
 
 [Download and first run](../README.md) · [Force history](#force-history)
-· [Grid checks](#grid-and-precision-checks) · [Comparing grids](#comparing-grids)
+· [Grid checks](#grid-and-precision-checks) · [Comparing grids](#comparing-grids) · [Angle sweep](#angle-sweep)
 
 ## Load a model
 
@@ -119,7 +119,7 @@ Fine has 25 mm spacing near the wall.
 
 ## Time convergence
 
-For automatic runs, grid comparison and validation, use a
+For automatic runs, grid comparison, angle sweeps and validation, use a
 [development build](https://github.com/Joker-7-7/AeroLab/actions/workflows/ci.yml)
 or [build from source](../README.md#building-and-testing).
 
@@ -152,6 +152,31 @@ The last row records trend reversals.
 
 Press **Escape** or **Cancel comparison** to keep the original scene and
 history. You can reopen a completed comparison until the next simulation.
+
+## Angle sweep
+
+After a positive-speed run, open **Angle sweep** beside **Airflow**. Select
+**Elevation** or **Azimuth**. The other angle, model, speed, grid and run
+length settings stay fixed. Use increasing whole degrees with a step that
+reaches **End** exactly. For example, −10° to 20° in 2° steps gives 16
+points. Select **Run sweep**. The original run supplies a matching point.
+Keep the STL unchanged throughout the sweep.
+
+The area shown at the top applies to every point. Set **Reference area**
+in the main window before starting, or leave it blank to fix the area at
+the original run's projection. Select a row or click the plot to inspect
+the angle, projected area and simulated time. Switch between Cl, Cd, L/D
+and the drag polar (Cl versus Cd). The polar connects points in angle order.
+
+Amber markers indicate a [time check](#time-convergence) that failed or a
+warning about geometry, viscosity, drag drift or alternating drag. Check the
+table and try a longer run or a finer grid before relying on a trend.
+
+**Stop sweep**, **Close** or **Escape** keeps completed points. **Resume**
+restarts the interrupted point. **Export CSV** saves completed rows while
+stopped, including both angles, both areas, the forces, coefficients and
+diagnostic flags. An empty L/D means zero drag. Starting a different sweep
+replaces the report. Starting another main simulation clears it.
 
 ## Validating sphere drag
 

@@ -671,6 +671,175 @@ TEST(Viewer, GridStudy)
     EXPECT_TRUE(warnings.empty()) << warnings.join("\n").toStdString();
 }
 
+TEST(Viewer, AngleStudy)
+{
+    QStringList warnings;
+    QQmlApplicationEngine engine;
+    collectWarnings(engine, warnings);
+    engine.load(QUrl(QStringLiteral("qrc:/qml/Main.qml")));
+    ASSERT_FALSE(engine.rootObjects().isEmpty()) << warnings.join("\n").toStdString();
+    auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().front());
+    ASSERT_NE(window, nullptr);
+    ASSERT_TRUE(QTest::qWaitForWindowExposed(window, 10000));
+    auto* view = window->findChild<FlowView*>("flowView");
+    const auto item = [&](const char* name) { return findItem(window->contentItem(), name); };
+    auto* open = item("showAngleStudy");
+    ASSERT_TRUE(view && open && item("shape2"));
+    click(window, item("shape2"));
+    ASSERT_TRUE(QTest::qWaitFor([&] { return open->isEnabled(); }, 60000));
+    const auto original = view->result();
+    const auto history = view->forceSeries();
+    EXPECT_NEAR(original.value("area").toDouble(), 0.06, 1e-8);
+    QTemporaryDir directory;
+    ASSERT_TRUE(directory.isValid());
+    const auto file = QUrl::fromLocalFile(directory.filePath("углы.csv"));
+    view->startAngleStudy(FlowView::Elevation, -5, 5, 0, 0.1);
+    EXPECT_FALSE(view->sweeping());
+    EXPECT_EQ(view->angleError(), "InvalidAngleSweep");
+    EXPECT_TRUE(view->angleStudy().isEmpty());
+    click(window, open);
+    auto* run = item("runAngleStudy");
+    auto* save = item("saveAngleStudy");
+    auto* close = item("closeAngleStudy");
+    auto* first = item("sweepFirst");
+    auto* last = item("sweepLast");
+    auto* step = item("sweepStep");
+    auto* report = item("angleReport");
+    ASSERT_TRUE(run && save && close && first && last && step && report && item("angleStudyTitle"));
+    EXPECT_EQ(item("angleStudyTitle")->property("text").toString(), "Серия по углам");
+    EXPECT_EQ(report->property("count").toInt(), 16);
+    EXPECT_FALSE(save->isEnabled());
+    saveScreenshot(window, "angle-setup");
+    ASSERT_TRUE(first->setProperty("value", 0));
+    ASSERT_TRUE(last->setProperty("value", 15));
+    EXPECT_FALSE(run->isEnabled());
+    auto* stepEdit = findItem(step, "parameterInput");
+    ASSERT_TRUE(stepEdit && stepEdit->setProperty("text", "5"));
+    ASSERT_TRUE(QMetaObject::invokeMethod(stepEdit, "editingFinished"));
+    EXPECT_EQ(report->property("count").toInt(), 4);
+    ASSERT_TRUE(run->isEnabled());
+    const auto rows = [&] { return view->angleStudy().value("rows").toList(); };
+    click(window, run);
+    ASSERT_TRUE(view->sweeping()) << warnings.join("\n").toStdString();
+    EXPECT_FALSE(first->isEnabled());
+    EXPECT_FALSE(view->saveAngleStudy(file));
+    view->startValidation();
+    view->startGridStudy({10, 14, 20});
+    EXPECT_FALSE(view->validating());
+    EXPECT_FALSE(view->studying());
+    ASSERT_TRUE(QTest::qWaitFor([&] { return rows().size() == 1 || !view->sweeping(); }, 30000));
+    ASSERT_TRUE(view->sweeping()) << view->angleError().toStdString();
+    click(window, run);
+    ASSERT_FALSE(view->sweeping());
+    ASSERT_EQ(rows().size(), 1);
+    const auto cached = rows().front().toMap();
+    EXPECT_DOUBLE_EQ(cached.value("drag").toDouble(), original.value("force").toDouble());
+    EXPECT_DOUBLE_EQ(view->angleStudy().value("referenceArea").toDouble(), original.value("area").toDouble());
+    EXPECT_TRUE(save->isEnabled());
+    ASSERT_TRUE(view->saveAngleStudy(file));
+    QFile csv(file.toLocalFile());
+    ASSERT_TRUE(csv.open(QIODevice::ReadOnly));
+    const auto header = csv.readLine().trimmed().split(',');
+    ASSERT_EQ(header.size(), 22);
+    EXPECT_EQ(header[8], "reference_area_m2");
+    EXPECT_EQ(csv.readLine().trimmed().split(',').size(), header.size());
+    EXPECT_TRUE(csv.atEnd());
+    csv.close();
+    click(window, close);
+    click(window, item("language_en"));
+    window->resize(1000, 680);
+    ASSERT_TRUE(waitForFrame(window));
+    click(window, open);
+    EXPECT_EQ(run->property("text").toString(), "Resume");
+    ASSERT_TRUE(waitForFrame(window));
+    qreal edge = 0;
+    for (auto* control : {item("sweepElevation"), first, last, step})
+    {
+        ASSERT_NE(control, nullptr);
+        const auto bounds = control->mapRectToScene(control->boundingRect());
+        EXPECT_GE(bounds.left(), edge);
+        EXPECT_LE(bounds.right(), window->width());
+        if (auto* edit = findItem(control, "parameterInput"))
+        {
+            EXPECT_TRUE(bounds.contains(edit->mapRectToScene(edit->boundingRect())));
+        }
+        edge = bounds.right();
+    }
+    QSignalSpy changes(view, &FlowView::angleStudyChanged);
+    click(window, run);
+    ASSERT_TRUE(view->sweeping());
+    ASSERT_TRUE(QTest::qWaitFor([&] { return !view->sweeping(); }, 120000));
+    ASSERT_TRUE(view->angleError().isEmpty()) << view->angleError().toStdString();
+    EXPECT_EQ(changes.count(), 3);
+    EXPECT_EQ(view->angleProgress(), 100);
+    ASSERT_EQ(rows().size(), 4);
+    EXPECT_EQ(rows()[0].toMap(), cached);
+    EXPECT_EQ(view->result(), original);
+    EXPECT_EQ(view->forceSeries(), history);
+    EXPECT_FALSE(view->saveAngleStudy(QUrl{}));
+    ASSERT_TRUE(view->saveAngleStudy(file));
+    ASSERT_TRUE(csv.open(QIODevice::ReadOnly));
+    EXPECT_EQ(csv.readLine().trimmed().split(','), header);
+    for (int i = 0; i < 4; ++i)
+    {
+        const auto fields = csv.readLine().trimmed().split(',');
+        ASSERT_EQ(fields.size(), header.size());
+        EXPECT_EQ(fields[0].toDouble(), 0);
+        EXPECT_EQ(fields[1].toDouble(), 5 * i);
+        EXPECT_DOUBLE_EQ(fields[8].toDouble(), original.value("area").toDouble());
+        EXPECT_NEAR(fields[12].toDouble() * 88.2 * 0.06, fields[9].toDouble(), 1e-8);
+        EXPECT_DOUBLE_EQ(fields[13].toDouble(), rows()[i].toMap().value("cl").toDouble());
+        EXPECT_EQ(fields[16].toInt(), rows()[i].toMap().value("stable").toBool());
+        EXPECT_EQ(fields[17].toInt(), rows()[i].toMap().value("steady").toBool());
+    }
+    EXPECT_TRUE(csv.atEnd());
+    auto* plot = item("anglePlot");
+    auto* table = item("angleTable");
+    ASSERT_TRUE(plot && table);
+    ASSERT_TRUE(waitForFrame(window));
+    const auto nearFirst = plot->mapToScene({92, plot->height() - 50});
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, nearFirst.toPoint());
+    EXPECT_EQ(table->property("currentIndex").toInt(), 0);
+    saveScreenshot(window, "angle-sweep");
+    for (const auto* name : {"anglePlotMode1", "anglePlotMode2", "anglePlotMode3"})
+    {
+        ASSERT_TRUE(item(name));
+        click(window, item(name));
+        ASSERT_TRUE(waitForFrame(window));
+    }
+    EXPECT_EQ(report->property("mode").toInt(), 3);
+    click(window, close);
+    click(window, item("language_ru"));
+    click(window, open);
+    saveScreenshot(window, "angle-polar-ru");
+    click(window, close);
+    auto* area = item("referenceArea");
+    ASSERT_TRUE(area && area->setProperty("text", "0,125"));
+    ASSERT_TRUE(QMetaObject::invokeMethod(area, "editingFinished"));
+    click(window, open);
+    ASSERT_TRUE(item("sweepAzimuth"));
+    click(window, item("sweepAzimuth"));
+    EXPECT_FALSE(save->isEnabled());
+    click(window, run);
+    ASSERT_TRUE(view->sweeping());
+    ASSERT_TRUE(QTest::qWaitFor([&] { return rows().size() == 1 || !view->sweeping(); }, 30000));
+    click(window, close);
+    EXPECT_FALSE(view->sweeping());
+    ASSERT_EQ(rows().size(), 1);
+    EXPECT_EQ(view->angleStudy().value("axis").toInt(), FlowView::Azimuth);
+    EXPECT_NEAR(rows()[0].toMap().value("cd").toDouble() * 88.2 * 0.125, original.value("force").toDouble(),
+                1e-8);
+    view->startAngleStudy(FlowView::Azimuth, 0, 15, 5, 0.125);
+    ASSERT_TRUE(view->sweeping());
+    view->simulate(0, {}, 500, 300, 200, 0, 0, 0, 10);
+    ASSERT_TRUE(QTest::qWaitFor([&] { return !view->running(); }, 10000));
+    EXPECT_FALSE(view->sweeping());
+    EXPECT_TRUE(view->angleStudy().isEmpty());
+    EXPECT_FALSE(view->saveAngleStudy(file));
+    EXPECT_FALSE(open->isEnabled());
+    EXPECT_TRUE(warnings.empty()) << warnings.join("\n").toStdString();
+}
+
 TEST(Viewer, Validation)
 {
     QStringList warnings;
