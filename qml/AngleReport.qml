@@ -14,20 +14,26 @@ ColumnLayout {
     required property int count
     required property bool running
     required property int progress
+    // In A/B mode both lists contain only matched directions in ascending angle order.
+    property var baselineRows: []
+    readonly property bool comparing: baselineRows.length > 0
     property int mode: 0
     readonly property string axis: elevation ? qsTr("Elevation") : qsTr("Azimuth")
     readonly property bool polar: mode === 3
     readonly property string field: ["cl", "cd", "liftToDrag", "cl"][mode]
     readonly property string symbol: ["Cl", "Cd", "L/D", "Cl"][mode]
     readonly property var selected: rows[table.currentIndex]
-    readonly property var headings: [qsTr("Angle"), qsTr("Drag, N"), qsTr("Lift, N"), qsTr("Side, N"),
-                                      "Cd", "Cl", "Cy", "L/D", qsTr("Flow / warnings")]
+    readonly property var headings: comparing
+        ? [qsTr("Angle"), "A · Cd", "B · Cd", "A · Cl", "B · Cl", "A · L/D", "B · L/D", qsTr("Flow / warnings")]
+        : [qsTr("Angle"), qsTr("Drag, N"), qsTr("Lift, N"), qsTr("Side, N"),
+           "Cd", "Cl", "Cy", "L/D", qsTr("Flow / warnings")]
     spacing: 8
 
     function number(value) {
         return value === undefined ? "—" : value.toLocaleString(numberLocale, "g", 5)
     }
     function angle(index) {
+        if (comparing && rows[index]) return elevation ? rows[index].elevation : rows[index].azimuth
         return first + index * step
     }
     function warnings(row) {
@@ -78,7 +84,10 @@ ColumnLayout {
             }
         }
         Item { Layout.fillWidth: true }
+        Note { visible: report.comparing; text: "●  A"; color: "#56dfcb"; font.weight: Font.DemiBold }
+        Note { visible: report.comparing; text: "●  B"; color: "#8ab9ff"; font.weight: Font.DemiBold }
         Note {
+            visible: !report.comparing
             text: report.selected ? report.angle(table.currentIndex) + "°    ·    Cd "
                 + report.number(report.selected.cd) + "    Cl " + report.number(report.selected.cl)
                 + "    L/D " + report.number(report.selected.liftToDrag) : ""
@@ -105,7 +114,8 @@ ColumnLayout {
                 const rows = report.rows
                 const left = 92, right = width - 58, top = 27, bottom = height - 43
                 const field = report.field
-                const values = rows.map(row => row[field]).filter(value => value !== undefined)
+                const all = [...report.baselineRows, ...rows]
+                const values = all.map(row => row[field]).filter(value => value !== undefined)
                 points = []
                 if (!values.length || bottom <= top || right <= left) return
 
@@ -115,8 +125,8 @@ ColumnLayout {
                     const pad = Math.max((hi - lo) * 0.1, Math.abs(hi) * 0.001, 0.001)
                     return [lo - pad, hi + pad]
                 }
-                const [xmin, xmax] = report.polar ? range(rows.map(row => row.cd))
-                    : [report.first, report.angle(report.count - 1)]
+                const [xmin, xmax] = report.polar ? range(all.map(row => row.cd))
+                    : [report.angle(0), report.angle(report.count - 1)]
                 const [ymin, ymax] = range(values)
                 const x = value => left + (right - left) * (value - xmin) / (xmax - xmin)
                 const y = value => bottom - (bottom - top) * (value - ymin) / (ymax - ymin)
@@ -148,52 +158,57 @@ ColumnLayout {
                     c.lineTo(right, y(0))
                     c.stroke()
                 }
-                const coords = []
-                c.strokeStyle = "#56dfcb"
-                c.lineWidth = 2
-                c.beginPath()
-                for (let i = 0; i < rows.length; ++i) {
-                    const row = rows[i]
-                    // A missing L/D breaks the curve. Preserve angle order even on a folded polar.
-                    if (row[field] === undefined) {
-                        coords.push(null)
-                        continue
+                const markers = []
+                function curve(data, tint) {
+                    c.strokeStyle = tint
+                    c.lineWidth = 2
+                    c.beginPath()
+                    let connected = false
+                    for (let i = 0; i < data.length; ++i) {
+                        const row = data[i]
+                        // A missing L/D breaks the curve. Preserve angle order even on a folded polar.
+                        if (row[field] === undefined) {
+                            connected = false
+                            continue
+                        }
+                        const px = x(report.polar ? row.cd : report.angle(i))
+                        const py = y(row[field])
+                        markers.push({ x: px, y: py, index: i, tint: tint, caution: report.caution(row) })
+                        if (connected) c.lineTo(px, py)
+                        else c.moveTo(px, py)
+                        connected = true
                     }
-                    const p = Qt.point(x(report.polar ? row.cd : report.angle(i)), y(row[field]))
-                    coords.push(p)
-                    if (i && coords[i - 1]) c.lineTo(p.x, p.y)
-                    else c.moveTo(p.x, p.y)
+                    c.stroke()
                 }
-                c.stroke()
-                for (let i = 0; i < coords.length; ++i) {
-                    const p = coords[i]
-                    if (!p) continue
-                    c.fillStyle = report.caution(rows[i]) ? "#fac674" : "#68e5d6"
+                if (report.comparing) curve(report.baselineRows, "#56dfcb")
+                curve(rows, report.comparing ? "#8ab9ff" : "#56dfcb")
+                for (const p of markers) {
+                    c.fillStyle = p.caution ? "#fac674" : p.tint
                     c.beginPath()
                     c.arc(p.x, p.y, 4, 0, 2 * Math.PI)
                     c.fill()
-                    if (i === table.currentIndex) {
+                    if (p.index === table.currentIndex) {
                         c.strokeStyle = "#edf6ff"
                         c.beginPath()
                         c.arc(p.x, p.y, 7, 0, 2 * Math.PI)
                         c.stroke()
                     }
                 }
-                points = coords
+                points = markers
             }
             MouseArea {
                 anchors.fill: parent
                 onClicked: mouse => {
                     let best = Infinity
-                    for (let i = 0; i < plot.points.length; ++i) {
-                        const p = plot.points[i]
-                        if (!p) continue
+                    let index = -1
+                    for (const p of plot.points) {
                         const distance = Math.hypot(p.x - mouse.x, p.y - mouse.y)
                         if (distance < best) {
-                            table.currentIndex = i
+                            index = p.index
                             best = distance
                         }
                     }
+                    if (index >= 0) table.currentIndex = index
                 }
             }
         }
@@ -216,7 +231,8 @@ ColumnLayout {
         }
         Note {
             color: "#7fe6d9"
-            text: report.running && report.rows.length < report.count
+            text: report.comparing && report.selected ? report.axis + "  " + report.angle(table.currentIndex) + "°"
+                : report.running && report.rows.length < report.count
                 ? qsTr("%1° · Running %2%").arg(report.angle(report.rows.length)).arg(report.progress)
                 : report.selected ? qsTr("Area %1 m² · Time %2 s")
                     .arg(report.number(report.selected.area)).arg(report.number(report.selected.time)) : ""
@@ -235,10 +251,11 @@ ColumnLayout {
                 required property string modelData
                 readonly property bool status: index === report.headings.length - 1
                 Layout.fillWidth: true
-                Layout.preferredWidth: status ? 2.7 : 1
+                Layout.preferredWidth: status ? (report.comparing ? 3.2 : 2.7) : 1
                 text: modelData
                 horizontalAlignment: Text.AlignHCenter
-                color: status && columns.caution ? "#fac674" : "#c9dbed"
+                color: status && columns.caution ? "#fac674"
+                    : report.comparing && index > 0 && !status ? (index % 2 ? "#65e6d4" : "#8ab9ff") : "#c9dbed"
                 wrapMode: status ? Text.Wrap : Text.NoWrap
                 elide: Text.ElideRight
             }
@@ -264,8 +281,11 @@ ColumnLayout {
             id: line
             required property int index
             readonly property var point: report.rows[index]
+            readonly property var pointA: report.baselineRows[index]
             readonly property bool active: report.running && index === report.rows.length
-            readonly property string stateText: point ? report.assessment(point)
+            readonly property string stateText: point && pointA
+                ? "A · " + report.assessment(pointA) + "\nB · " + report.assessment(point)
+                : point ? report.assessment(point)
                 : active ? qsTr("Running %1%").arg(report.progress) : qsTr("Waiting")
             width: table.width - 14
             height: Math.max(32, values.implicitHeight + 8)
@@ -286,9 +306,15 @@ ColumnLayout {
             }
             contentItem: Columns {
                 id: values
-                caution: !!line.point && report.caution(line.point)
+                caution: (!!line.point && report.caution(line.point)) || (!!line.pointA && report.caution(line.pointA))
                 cells: {
                     const row = line.point
+                    if (line.pointA && row) {
+                        const pairs = []
+                        for (const key of ["cd", "cl", "liftToDrag"])
+                            pairs.push(report.number(line.pointA[key]), report.number(row[key]))
+                        return [report.angle(line.index) + "°", ...pairs, line.stateText]
+                    }
                     const loads = ["drag", "lift", "sideForce", "cd", "cl", "cy", "liftToDrag"]
                     return [report.angle(line.index) + "°", ...loads.map(key => row ? report.number(row[key]) : "—"),
                             line.stateText]
@@ -301,5 +327,6 @@ ColumnLayout {
         plot.requestPaint()
     }
     onModeChanged: plot.requestPaint()
+    onBaselineRowsChanged: plot.requestPaint()
     onNumberLocaleChanged: plot.requestPaint()
 }

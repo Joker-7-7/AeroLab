@@ -10,6 +10,12 @@
 
 namespace flow
 {
+// Dynamic pressure times reference area (N). A non-positive or non-finite result cannot scale loads.
+[[nodiscard]] inline double referenceForce(double speed, double area) noexcept
+{
+    return speed > 0 ? 0.5 * airDensity * speed * speed * area : 0;
+}
+
 // Columns are drag, lift and side force, in that order. Coefficients always use projected area.
 struct GridSample
 {
@@ -27,6 +33,9 @@ struct GridSample
     bool driftWarning = false;
     bool oscillationWarning = false;
     std::optional<double> liftToDrag;
+
+    // Divide mean forces by a fixed reference force (N).
+    [[nodiscard]] std::array<double, 3> coefficientsFor(double scale) const;
 };
 
 enum class GridSensitivity
@@ -63,6 +72,7 @@ class GridStudyInput
     GridStudyInput(const Settings& settings, const Domain& domain, const Result& result);
 
     [[nodiscard]] const Settings& settings() const noexcept { return settings_; }
+    [[nodiscard]] const GridSample& original() const noexcept { return original_; }
     // Vary only the resolution and flow direction (degrees). Reuse the original point without progress
     // callbacks. Other points check the original STL and release their fields before returning.
     [[nodiscard]] std::optional<GridSample> sample(int resolution, double azimuth, double elevation,

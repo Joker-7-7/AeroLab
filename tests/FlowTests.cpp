@@ -1,4 +1,5 @@
 #include "AngleStudy.hpp"
+#include "Comparison.hpp"
 #include "Flow.hpp"
 #include "GridStudy.hpp"
 #include "Lattice.hpp"
@@ -1488,6 +1489,106 @@ TEST(Refinement, StreamlinesUseLocalValuesAndCannotCrossFineWalls)
     EXPECT_THROW(trace(d, velocity, 1), std::invalid_argument);
 }
 
+TEST(Comparison, FixedAreaAndSignedChangesPreserveMissingAndSmallValues)
+{
+    RunSnapshot a{}, b{};
+    a.result.area = 0.25;
+    b.result.area = 0.5;
+    a.result.forces = {22.05, -11.025, 0.0001};
+    b.result.forces = {44.1, -5.5125, 0};
+    a.result.coefficients = {1, -0.5, 0.0001 / 22.05};
+    b.result.coefficients = {1, -0.125, 0};
+    a.result.liftToDrag = -0.5;
+    b.result.liftToDrag = -0.125;
+    b.settings.shape = Shape::Box;
+    const auto report = compareRuns(a, b, 0.25);
+    const auto& m = report.main.metrics;
+    EXPECT_EQ(m[0].delta, 22.05);
+    EXPECT_EQ(m[0].relative, 1);
+    EXPECT_EQ(m[1].relative, 0.5);
+    EXPECT_EQ(m[2].delta, -0.0001);
+    EXPECT_FALSE(m[2].relative);
+    EXPECT_EQ(m[3].a, 1);
+    EXPECT_EQ(m[3].b, 2);
+    EXPECT_EQ(m[4].delta, 0.25);
+    EXPECT_EQ(m[5].b, 0);
+    EXPECT_FALSE(m[5].relative);
+    EXPECT_EQ(m[6].relative, 0.75);
+    a.result.liftToDrag.reset();
+    b.result.liftToDrag = 0;
+    const auto missing = compareRuns(a, b, 0.5).main.metrics[6];
+    EXPECT_FALSE(missing.a);
+    EXPECT_EQ(missing.b, 0);
+    EXPECT_FALSE(missing.delta);
+    EXPECT_FALSE(missing.relative);
+    for (double area :
+         {0., -1., std::numeric_limits<double>::infinity(), std::numeric_limits<double>::quiet_NaN()})
+    {
+        EXPECT_THROW(static_cast<void>(compareRuns(a, b, area)), std::invalid_argument);
+    }
+}
+
+TEST(Comparison, DifferentConditionsKeepValuesButSuppressDeltas)
+{
+    RunSnapshot a{};
+    a.result.forces[0] = 88.2;
+    const auto check = [&](Settings settings) {
+        auto b = a;
+        b.settings = settings;
+        const auto report = compareRuns(a, b, 1);
+        for (const auto& metric : report.main.metrics)
+        {
+            EXPECT_FALSE(metric.delta);
+            EXPECT_FALSE(metric.relative);
+        }
+        EXPECT_EQ(report.main.metrics[0].b, 88.2);
+        return report;
+    };
+    EXPECT_TRUE(check({.speed = 6}).speedMismatch);
+    EXPECT_EQ(check({.speed = 6}).main.metrics[3].b, 4);
+    EXPECT_TRUE(check({.azimuth = 5}).directionMismatch);
+    EXPECT_TRUE(check({.elevation = -5}).directionMismatch);
+    EXPECT_TRUE(check({.resolution = 14}).gridMismatch);
+    EXPECT_TRUE(check({.refine = true}).gridMismatch);
+    EXPECT_TRUE(check({.tunnel = {12, 4}}).gridMismatch);
+    EXPECT_TRUE(check({.maxExtraWindows = 6}).durationMismatch);
+}
+
+TEST(Comparison, AlignsPublishedSweepPointsByDirectionAndRescalesBothSeries)
+{
+    RunSnapshot a{}, b{};
+    a.axis = b.axis = SweepAxis::Elevation;
+    b.settings.elevation = 10;
+    a.result.forces = {22.05, 0, 0};
+    b.result.forces = {44.1, 0, 0};
+    for (double angle : {-10., -5., 0., 5., 10.})
+    {
+        a.points.push_back({0, angle, a.result, {7, 0, 0}});
+    }
+    for (double angle : {-10., 0., 10.})
+    {
+        b.points.push_back({0, angle, b.result, {8, 0, 0}});
+    }
+    const auto result = compareRuns(a, b, 0.25);
+    EXPECT_TRUE(result.directionMismatch);
+    ASSERT_EQ(result.points.size(), 3);
+    EXPECT_EQ(result.points[1].a.elevation, 0);
+    EXPECT_EQ(result.points[2].b.elevation, 10);
+    EXPECT_EQ(result.points[1].a.coefficients[0], 1);
+    EXPECT_EQ(result.points[1].b.coefficients[0], 2);
+    EXPECT_EQ(result.points[1].metrics[3].delta, 1);
+    b.points.resize(1);
+    EXPECT_EQ(compareRuns(a, b, 0.25).points.size(), 1);
+    b.points[0].azimuth = 1;
+    EXPECT_TRUE(compareRuns(a, b, 0.25).points.empty());
+    b.points[0].azimuth = 0;
+    b.axis = SweepAxis::Azimuth;
+    EXPECT_TRUE(compareRuns(a, b, 0.25).points.empty());
+    b.axis = a.axis;
+    b.settings.refine = true;
+    EXPECT_TRUE(compareRuns(a, b, 0.25).points.empty());
+}
+
 TEST(AngleStudy, RequiresReachableEndpointsAndPositiveFixedArea)
 {
     AngleSweep sweep{SweepAxis::Elevation, -10, 20, 2, 0.125};
@@ -1576,6 +1677,9 @@ TEST(AngleStudy, RejectsBadIndexAndCancelsWithoutPartialPoint)
     }));
     EXPECT_TRUE(stop.stop_requested());
     EXPECT_FALSE(sweep.run(input, 0, stop.get_token()));
+    auto overflow = sweep;
+    overflow.referenceArea = std::numeric_limits<double>::max();
+    EXPECT_THROW(static_cast<void>(overflow.run(input, 1, stop.get_token())), std::invalid_argument);
     const auto resumed = sweep.run(input, 1);
     ASSERT_TRUE(resumed);
     EXPECT_EQ(resumed->azimuth, 15);

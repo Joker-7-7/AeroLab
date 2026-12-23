@@ -12,6 +12,7 @@ requires VTK.
 | [Solver.cpp](../src/Solver.cpp), [Lattice.hpp](../src/Lattice.hpp) | Advance the flow, accumulate forces, extract fields and calculate result statistics |
 | [GridStudy.cpp](../src/GridStudy.cpp) | Reuse a completed case, run additional grids sequentially and compare mean loads |
 | [AngleStudy.cpp](../src/AngleStudy.cpp) | Validate the angle range and normalize each point on a fixed area |
+| [Comparison.cpp](../src/Comparison.cpp) | Check run settings, match sweep directions and calculate A/B differences |
 | [Validation.cpp](../src/Validation.cpp) | Define the sphere cases, run one case, compare drag and serialize completed results |
 | [Validate.cpp](../src/Validate.cpp) | Run the full series from the command line and write CSV to standard output |
 | [Refinement.cpp](../src/Refinement.cpp) | Transfer populations between the base and fine grids |
@@ -19,6 +20,7 @@ requires VTK.
 | [FlowView.cpp](../src/FlowView.cpp) | Adapt QML inputs, schedule and cancel work, publish results and export CSV files |
 | [GridReport.qml](../qml/GridReport.qml) | Plot coefficients, display force changes and surface warnings for a completed comparison |
 | [AngleReport.qml](../qml/AngleReport.qml) | Plot the angle sweep and drag polar, select points and show diagnostics |
+| [ComparisonReport.qml](../qml/ComparisonReport.qml) | Show the two main results, their diagnostics and differences |
 | [ValidationTable.qml](../qml/ValidationTable.qml) | Show reference values, active case progress and separate checks for steady flow and drag agreement |
 | [ForceChart.qml](../qml/ForceChart.qml) | Plot a snapshot of the completed force history and select visible samples and components |
 | [Scene.cpp](../src/Scene.cpp) | Own the VTK rendering state, apply display options and control the camera |
@@ -84,6 +86,19 @@ comparison and validation. Each completed row is posted with its stop
 token. Only published rows count toward resume. The GUI retains them
 until the next main simulation or a replacement sweep. The original scene
 and history stay intact.
+
+## Comparing models
+
+On the GUI thread, `FlowView::pinBaseline` copies the current settings,
+original grid sample and published sweep points into a
+[RunSnapshot](../src/Comparison.hpp). The view stores A and its reference
+area independently of `GridStudyInput`. Replacing or cancelling the main run
+can release the old surface, fields and force history while A remains
+available until replaced, cleared or the view is destroyed.
+
+The dialog and CSV export call [compareRuns](numerical-model.md#comparing-models)
+on demand with A and the completed current run B. Neither action schedules
+a solve. The overlay supplies two matched lists to `AngleReport.qml`.
 
 ## Validating sphere drag
 

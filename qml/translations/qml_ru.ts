@@ -101,6 +101,133 @@
     </message>
 </context>
 <context>
+    <name>ComparisonReport</name>
+    <message>
+        <source>Drag, N</source>
+        <translation>Сопротивление, Н</translation>
+    </message>
+    <message>
+        <source>Lift, N</source>
+        <translation>Подъёмная сила, Н</translation>
+    </message>
+    <message>
+        <source>Side force, N</source>
+        <translation>Боковая сила, Н</translation>
+    </message>
+    <message>
+        <source>speed</source>
+        <translation>скорость</translation>
+    </message>
+    <message>
+        <source>direction</source>
+        <translation>направление</translation>
+    </message>
+    <message>
+        <source>grid</source>
+        <translation>сетка</translation>
+    </message>
+    <message>
+        <source>run length</source>
+        <translation>длительность расчёта</translation>
+    </message>
+    <message>
+        <source>mm</source>
+        <translation>мм</translation>
+    </message>
+    <message>
+        <source>Auto ×%1</source>
+        <translation>Авто ×%1</translation>
+    </message>
+    <message>
+        <source>Fixed</source>
+        <translation>Обычная</translation>
+    </message>
+    <message>
+        <source>m/s</source>
+        <translation>м/с</translation>
+    </message>
+    <message>
+        <source>Azimuth %1°</source>
+        <translation>Азимут %1°</translation>
+    </message>
+    <message>
+        <source>Elevation %1°</source>
+        <translation>Подъём %1°</translation>
+    </message>
+    <message>
+        <source>Steady flow</source>
+        <translation>Поток стационарен</translation>
+    </message>
+    <message>
+        <source>Stable forces</source>
+        <translation>Силы стабильны</translation>
+    </message>
+    <message>
+        <source>Changing forces</source>
+        <translation>Силы меняются</translation>
+    </message>
+    <message>
+        <source>Geometry</source>
+        <translation>Геометрия</translation>
+    </message>
+    <message>
+        <source>Viscosity</source>
+        <translation>Вязкость</translation>
+    </message>
+    <message>
+        <source>Drift</source>
+        <translation>Дрейф</translation>
+    </message>
+    <message>
+        <source>Oscillation</source>
+        <translation>Колебания</translation>
+    </message>
+    <message>
+        <source>Projection %1 m²  ·  Time %2 s  ·  Sweep points %3</source>
+        <translation>Проекция %1 м²  ·  Время %2 с  ·  Точек в серии %3</translation>
+    </message>
+    <message>
+        <source>To see differences, use the same %1 for both runs.</source>
+        <translation>Разница скрыта. Приведите к одинаковым значениям параметры (%1).</translation>
+    </message>
+    <message>
+        <source>Metric</source>
+        <translation>Показатель</translation>
+    </message>
+    <message>
+        <source>Change, %</source>
+        <translation>Изменение, %</translation>
+    </message>
+    <message>
+        <source>Changes use the magnitude of A. Percentages are omitted near zero. Check flow warnings before interpreting small differences.</source>
+        <translation>Проценты рассчитаны относительно модуля A и скрыты вблизи нуля. При малых различиях проверьте предупреждения.</translation>
+    </message>
+    <message>
+        <source>For a polar comparison, run an angle sweep before saving A.</source>
+        <translation>Чтобы сравнить поляры, проведите серию по углам до сохранения A.</translation>
+    </message>
+    <message>
+        <source>Run an angle sweep for B to compare it with A.</source>
+        <translation>Проведите серию по углам для B, чтобы сравнить её с A.</translation>
+    </message>
+    <message>
+        <source>Choose the same sweep axis for both models.</source>
+        <translation>Для обеих моделей изменяйте один и тот же угол.</translation>
+    </message>
+    <message>
+        <source>Match speed, grid and run length to overlay the sweeps.</source>
+        <translation>Для наложения серий задайте одинаковые скорость, сетку и длительность расчёта.</translation>
+    </message>
+    <message>
+        <source>The sweeps need at least two common flow directions.</source>
+        <translation>Для сравнения серий нужны хотя бы два общих направления потока.</translation>
+    </message>
+    <message>
+        <source>The overlay uses %1 common directions. Select Angle sweeps to compare the curves.</source>
+        <translation>Совпадающих направлений потока — %1. Откройте «Серии по углам», чтобы сравнить графики.</translation>
+    </message>
+</context>
+<context>
     <name>FlowError</name>
     <message>
         <source>Select an STL file.</source>
@@ -388,6 +515,18 @@
         <translation>Сохранить серию по углам</translation>
     </message>
     <message>
+        <source>Save A/B comparison</source>
+        <translation>Сохранить сравнение A/B</translation>
+    </message>
+    <message>
+        <source>A/B comparison</source>
+        <translation>Сравнение A/B</translation>
+    </message>
+    <message>
+        <source>Could not compare these results. Check the reference area and finish the main simulation.</source>
+        <translation>Не удалось сравнить результаты. Проверьте опорную площадь и завершите основной расчёт.</translation>
+    </message>
+    <message>
         <source>mm</source>
         <translation>мм</translation>
     </message>
@@ -418,6 +557,26 @@
     <message>
         <source>GEOMETRY</source>
         <translation>ГЕОМЕТРИЯ</translation>
+    </message>
+    <message>
+        <source>Compare A/B</source>
+        <translation>Сравнить A/B</translation>
+    </message>
+    <message>
+        <source>Save as A</source>
+        <translation>Сохранить как A</translation>
+    </message>
+    <message>
+        <source>Compare the current result B with the saved model A.</source>
+        <translation>Сравнить текущий результат B с сохранённой моделью A.</translation>
+    </message>
+    <message>
+        <source>Keep this run and its completed sweep points while you change the model.</source>
+        <translation>Сохранить текущий расчёт и готовые точки серии для сравнения с другой моделью.</translation>
+    </message>
+    <message>
+        <source>Clear A</source>
+        <translation>Сбросить A</translation>
     </message>
     <message>
         <source>Diameter</source>
@@ -786,6 +945,22 @@
     <message>
         <source>Resume</source>
         <translation>Продолжить</translation>
+    </message>
+    <message>
+        <source>Common area from A  ·  %1 m²</source>
+        <translation>Общая опорная площадь A  ·  %1 м²</translation>
+    </message>
+    <message>
+        <source>Main runs</source>
+        <translation>Основные расчёты</translation>
+    </message>
+    <message>
+        <source>Angle sweeps</source>
+        <translation>Серии по углам</translation>
+    </message>
+    <message>
+        <source>Replace A with B</source>
+        <translation>Заменить A на B</translation>
     </message>
     <message>
         <source>Fixed reference area %1 m²</source>

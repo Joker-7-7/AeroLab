@@ -57,14 +57,20 @@ and [numerical model](docs/numerical-model.md).
 
 To automate the comparison, use **Compare grids** in a
 [development build](https://github.com/Joker-7-7/AeroLab/actions/workflows/ci.yml).
-This feature, **Validation**, [automatic run lengths](docs/user-guide.md#time-convergence)
-and [angle sweeps](docs/user-guide.md#angle-sweep) are available in the source
+This feature, **Validation**, [automatic run lengths](docs/user-guide.md#time-convergence),
+[angle sweeps](docs/user-guide.md#angle-sweep) and [A/B comparison](docs/user-guide.md#comparing-models)
+are available in the source
 tree after [v0.3.0](https://github.com/Joker-7-7/AeroLab/releases/tag/v0.3.0).
 
 To compare wind directions, select **Box**, wait for **Ready** and open
 **Angle sweep** beside **Airflow**. Try elevation from 0° to 15° in 5° steps.
 The plots and CSV use one fixed reference area. Check the warnings for each
 point before interpreting the drag polar.
+
+To compare two models, select **Save as A** beside **Geometry** after the
+first run. Change the model, keep the flow and solver settings and select
+**Compare A/B** when the second run finishes. To overlay two polars, run
+an angle sweep for A before saving it and repeat the sweep for B.
 
 ## Building and testing
 

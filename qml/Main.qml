@@ -139,6 +139,24 @@ ApplicationWindow {
         text: qsTr("Could not save the report. Check that the file is writable.")
     }
     FileDialog {
+        id: comparisonFile
+        title: qsTr("Save A/B comparison")
+        fileMode: FileDialog.SaveFile
+        nameFilters: ["CSV (*.csv)"]
+        defaultSuffix: "csv"
+        onAccepted: if (!view.saveComparison(selectedFile)) comparisonSaveError.open()
+    }
+    MessageDialog {
+        id: comparisonSaveError
+        title: qsTr("Save A/B comparison")
+        text: qsTr("Could not save the report. Check that the file is writable.")
+    }
+    MessageDialog {
+        id: comparisonError
+        title: qsTr("A/B comparison")
+        text: qsTr("Could not compare these results. Check the reference area and finish the main simulation.")
+    }
+    FileDialog {
         id: validationFile
         title: qsTr("Save validation report")
         fileMode: FileDialog.SaveFile
@@ -470,7 +488,51 @@ ApplicationWindow {
                         ColumnLayout {
                             width: scroller.availableWidth
                             spacing: 5
-                            Caption { text: qsTr("GEOMETRY") }
+                            RowLayout {
+                                Layout.fillWidth: true
+                                Caption { text: qsTr("GEOMETRY") }
+                                Item { Layout.fillWidth: true }
+                                Action {
+                                    id: baselineButton
+                                    objectName: "compareModels"
+                                    text: view.hasBaseline ? qsTr("Compare A/B") : qsTr("Save as A")
+                                    highlight: view.hasBaseline
+                                    implicitHeight: 29
+                                    horizontalPadding: 9
+                                    enabled: root.ready && root.numbers.steps > 0 && !view.studying
+                                        && !view.sweeping && !view.validating
+                                    opacity: enabled ? 1 : 0.48
+                                    ToolTip.visible: hovered && enabled
+                                    ToolTip.delay: 500
+                                    ToolTip.text: view.hasBaseline ? qsTr("Compare the current result B with the saved model A.")
+                                        : qsTr("Keep this run and its completed sweep points while you change the model.")
+                                    onClicked: {
+                                        if (!view.hasBaseline) {
+                                            if (!view.pinBaseline(referenceArea.value)) comparisonError.open()
+                                            return
+                                        }
+                                        const result = view.comparison()
+                                        if (!result.a) {
+                                            comparisonError.open()
+                                            return
+                                        }
+                                        comparisonDialog.values = result
+                                        comparisonDialog.open()
+                                    }
+                                    onEnabledChanged: if (!enabled) comparisonDialog.close()
+                                }
+                                Action {
+                                    objectName: "clearBaseline"
+                                    visible: view.hasBaseline
+                                    text: "×"
+                                    implicitHeight: 29
+                                    horizontalPadding: 9
+                                    Accessible.name: qsTr("Clear A")
+                                    ToolTip.visible: hovered
+                                    ToolTip.text: qsTr("Clear A")
+                                    onClicked: view.clearBaseline()
+                                }
+                            }
                             RowLayout {
                                 Layout.fillWidth: true
                                 spacing: 7
@@ -799,6 +861,7 @@ ApplicationWindow {
                                      && root.visible && root.visibility !== Window.Minimized
                                      && !historyPlot.visible && !gridDialog.visible && !validationDialog.visible
                                      && !angleDialog.visible
+                                     && !comparisonDialog.visible
                             onTriggered: view.advanceFlow(frameTime)
                         }
                     }
@@ -1173,6 +1236,112 @@ ApplicationWindow {
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+
+    Dialog {
+        id: comparisonDialog
+        property var values: ({})
+        property bool curves: false
+        readonly property bool canPlot: !!values.aRows && values.aRows.length >= 2
+        anchors.centerIn: parent
+        modal: true
+        width: Math.min(1080, root.width - 40)
+        height: Math.min(716, root.height - 32)
+        padding: 20
+        closePolicy: Popup.CloseOnEscape
+        onClosed: {
+            curves = false
+            values = ({})
+        }
+        background: Rectangle { radius: 13; color: "#182535"; border.color: "#3f5166" }
+        contentItem: ColumnLayout {
+            spacing: 12
+            RowLayout {
+                Layout.fillWidth: true
+                Label {
+                    objectName: "comparisonTitle"
+                    text: qsTr("A/B comparison")
+                    font.pixelSize: 21
+                    font.weight: Font.DemiBold
+                    color: "#edf6ff"
+                }
+                Label {
+                    Layout.fillWidth: true
+                    Layout.leftMargin: 12
+                    color: "#b9cbdf"
+                    text: qsTr("Common area from A  ·  %1 m²")
+                        .arg((comparisonDialog.values.referenceArea || 0).toLocaleString(root.locale, "g", 6))
+                }
+                Action {
+                    objectName: "comparisonRuns"
+                    text: qsTr("Main runs")
+                    highlight: !comparisonDialog.curves
+                    onClicked: comparisonDialog.curves = false
+                }
+                Action {
+                    objectName: "comparisonSweeps"
+                    text: qsTr("Angle sweeps")
+                    enabled: comparisonDialog.canPlot
+                    opacity: enabled ? 1 : 0.48
+                    highlight: comparisonDialog.curves
+                    onClicked: comparisonDialog.curves = true
+                }
+            }
+            Loader {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                active: comparisonDialog.visible && !!comparisonDialog.values.a
+                sourceComponent: comparisonDialog.curves ? comparisonPlot : comparisonTable
+            }
+            Component {
+                id: comparisonTable
+                ComparisonReport {
+                    objectName: "comparisonReport"
+                    values: comparisonDialog.values
+                    numberLocale: root.locale
+                    shapeNames: root.names
+                }
+            }
+            Component {
+                id: comparisonPlot
+                AngleReport {
+                    objectName: "comparisonPlot"
+                    rows: comparisonDialog.values.bRows
+                    baselineRows: comparisonDialog.values.aRows
+                    numberLocale: root.locale
+                    elevation: comparisonDialog.values.a.axis === FlowView.Elevation
+                    first: 0
+                    step: 1
+                    count: rows.length
+                    running: false
+                    progress: 100
+                    mode: 3
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Action {
+                    objectName: "saveComparison"
+                    text: qsTr("Export CSV")
+                    onClicked: comparisonFile.open()
+                }
+                Item { Layout.fillWidth: true }
+                Action {
+                    objectName: "replaceBaseline"
+                    text: qsTr("Replace A with B")
+                    onClicked: {
+                        if (view.pinBaseline(referenceArea.value)) comparisonDialog.close()
+                        else comparisonError.open()
+                    }
+                }
+                Action {
+                    objectName: "closeComparison"
+                    text: qsTr("Close")
+                    filled: true
+                    onClicked: comparisonDialog.close()
                 }
             }
         }

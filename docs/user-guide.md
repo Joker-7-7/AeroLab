@@ -2,6 +2,7 @@
 
 [Download and first run](../README.md) · [Force history](#force-history)
 · [Grid checks](#grid-and-precision-checks) · [Comparing grids](#comparing-grids) · [Angle sweep](#angle-sweep)
+· [Comparing models](#comparing-models)
 
 ## Load a model
 
@@ -177,6 +178,33 @@ restarts the interrupted point. **Export CSV** saves completed rows while
 stopped, including both angles, both areas, the forces, coefficients and
 diagnostic flags. An empty L/D means zero drag. Starting a different sweep
 replaces the report. Starting another main simulation clears it.
+
+## Comparing models
+
+1. Finish a run at positive speed. For a curve comparison, complete the
+   [angle sweep](#angle-sweep) now. A stopped sweep contributes only its
+   finished points.
+2. Select **Save as A** beside **Geometry**. This fixes the reference area
+   for both models at the current **Reference area** or, if blank, the
+   projection of the main run A.
+3. Change the shape, dimensions or STL. Keep the same speed, direction,
+   grid and run length settings. The current result becomes B. For curves,
+   run a sweep on the same axis for B.
+4. Open **Compare A/B**. **Main runs** shows the three forces, Cd, Cl, Cy
+   and L/D. A negative drag difference means B has less drag. Check the
+   flow and geometry warnings on both cards.
+
+The report shows both values when settings differ and explains why the
+differences are blank. Percentages use the magnitude of A and are omitted
+[near zero](numerical-model.md#comparing-models). **Angle sweeps** overlays
+the two curves when at least two directions match. Click either curve to
+inspect the same direction on both models. **Export CSV** writes one row
+per metric for the main runs and each matched direction, including the
+run settings and warning flags.
+
+A survives new runs and cancellations for the current session. Later
+sweeps do not update A. Use **Replace A with B** to capture the current
+result, reference area and sweep, or **×** beside **Compare A/B** to clear A.
 
 ## Validating sphere drag
 

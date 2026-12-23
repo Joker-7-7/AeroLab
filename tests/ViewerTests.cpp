@@ -671,6 +671,179 @@ TEST(Viewer, GridStudy)
     EXPECT_TRUE(warnings.empty()) << warnings.join("\n").toStdString();
 }
 
+TEST(Viewer, Comparison)
+{
+    QStringList warnings;
+    QQmlApplicationEngine engine;
+    collectWarnings(engine, warnings);
+    engine.load(QUrl(QStringLiteral("qrc:/qml/Main.qml")));
+    ASSERT_FALSE(engine.rootObjects().isEmpty()) << warnings.join("\n").toStdString();
+    auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().front());
+    ASSERT_NE(window, nullptr);
+    window->resize(1000, 680);
+    ASSERT_TRUE(waitForFrame(window));
+    auto* view = window->findChild<FlowView*>("flowView");
+    const auto item = [&](const char* name) { return findItem(window->contentItem(), name); };
+    auto* compare = item("compareModels");
+    auto* clear = item("clearBaseline");
+    auto* area = item("referenceArea");
+    ASSERT_TRUE(view && compare && clear && area && item("shape2") && item("shape1") && item("elevation"));
+    view->cancel();
+    EXPECT_FALSE(view->pinBaseline(0));
+    EXPECT_FALSE(view->hasBaseline());
+    EXPECT_TRUE(view->comparison().isEmpty());
+    QSignalSpy baselineChanges(view, &FlowView::baselineChanged);
+    ASSERT_TRUE(item("elevation")->setProperty("value", 10));
+    click(window, item("shape2"));
+    ASSERT_TRUE(QTest::qWaitFor([&] { return compare->isEnabled(); }, 60000));
+    ASSERT_TRUE(area->setProperty("text", "0,15"));
+    ASSERT_TRUE(QMetaObject::invokeMethod(area, "editingFinished"));
+    const auto original = view->result();
+    view->startAngleStudy(FlowView::Elevation, -10, 10, 10, 0.15);
+    ASSERT_TRUE(view->sweeping());
+    EXPECT_FALSE(view->pinBaseline(0));
+    ASSERT_TRUE(QTest::qWaitFor([&] { return !view->sweeping(); }, 90000));
+    ASSERT_TRUE(view->angleError().isEmpty()) << view->angleError().toStdString();
+    EXPECT_FALSE(view->pinBaseline(-1));
+    click(window, compare);
+    ASSERT_TRUE(view->hasBaseline());
+    EXPECT_EQ(baselineChanges.count(), 1);
+    EXPECT_EQ(compare->property("text").toString(), "Сравнить A/B");
+    EXPECT_EQ(view->result(), original);
+
+    // Neither cancellation nor a failed replacement can publish a stale B or discard the pinned A.
+    view->simulate(FlowView::Cube, {}, 500, 300, 200, 12, 0, 10, 10);
+    view->cancel();
+    EXPECT_TRUE(view->hasBaseline());
+    EXPECT_TRUE(view->comparison().isEmpty());
+    view->simulate(FlowView::Stl, {}, 500, 300, 200, 12, 0, 10, 10);
+    ASSERT_TRUE(QTest::qWaitFor([&] { return !view->running(); }));
+    EXPECT_FALSE(view->error().isEmpty());
+    EXPECT_TRUE(view->hasBaseline());
+    EXPECT_FALSE(compare->isEnabled());
+    ASSERT_TRUE(area->setProperty("text", "0,25"));
+    ASSERT_TRUE(QMetaObject::invokeMethod(area, "editingFinished"));
+    click(window, item("shape1"));
+    ASSERT_TRUE(QTest::qWaitFor([&] { return compare->isEnabled(); }, 60000));
+    const auto current = view->result();
+    const auto history = view->forceSeries();
+    EXPECT_TRUE(view->comparison().value("bRows").toList().isEmpty());
+    view->startAngleStudy(FlowView::Elevation, -10, 10, 10, 0.25);
+    ASSERT_TRUE(view->sweeping());
+    ASSERT_TRUE(QTest::qWaitFor([&] { return !view->sweeping(); }, 90000));
+    const auto report = view->comparison();
+    ASSERT_TRUE(report.contains("a")) << view->angleError().toStdString();
+    EXPECT_EQ(report.value("a").toMap().value("shape").toInt(), FlowView::Box);
+    EXPECT_EQ(report.value("b").toMap().value("shape").toInt(), FlowView::Cube);
+    EXPECT_DOUBLE_EQ(report.value("referenceArea").toDouble(), 0.15);
+    const auto metrics = report.value("metrics").toList();
+    ASSERT_EQ(metrics.size(), 7);
+    const auto drag = metrics[0].toMap();
+    EXPECT_DOUBLE_EQ(drag.value("a").toDouble(), original.value("force").toDouble());
+    EXPECT_DOUBLE_EQ(drag.value("b").toDouble(), current.value("force").toDouble());
+    EXPECT_DOUBLE_EQ(drag.value("delta").toDouble(),
+                     current.value("force").toDouble() - original.value("force").toDouble());
+    EXPECT_NEAR(metrics[3].toMap().value("b").toDouble() * 88.2 * 0.15, current.value("force").toDouble(),
+                1e-8);
+    ASSERT_EQ(report.value("aRows").toList().size(), 3);
+    ASSERT_EQ(report.value("bRows").toList().size(), 3);
+    EXPECT_NEAR(report.value("bRows").toList().back().toMap().value("cd").toDouble() * 88.2 * 0.15,
+                current.value("force").toDouble(), 1e-8);
+    click(window, compare);
+    ASSERT_TRUE(waitForFrame(window));
+    ASSERT_TRUE(item("comparisonReport") && item("comparisonDelta0") && item("comparisonSweeps"));
+    EXPECT_NE(item("comparisonDelta0")->property("text").toString(), "—");
+    EXPECT_TRUE(item("comparisonSweeps")->isEnabled());
+    saveScreenshot(window, "comparison-ru");
+    click(window, item("comparisonSweeps"));
+    ASSERT_TRUE(waitForFrame(window));
+    auto* plot = item("comparisonPlot");
+    ASSERT_TRUE(plot && item("anglePlotMode0"));
+    EXPECT_EQ(plot->property("count").toInt(), 3);
+    EXPECT_TRUE(plot->property("comparing").toBool());
+    EXPECT_TRUE(plot->property("polar").toBool());
+    saveScreenshot(window, "comparison-polar");
+    click(window, item("anglePlotMode0"));
+    saveScreenshot(window, "comparison-lift");
+    auto* canvas = findItem(plot, "anglePlot");
+    auto* table = findItem(plot, "angleTable");
+    ASSERT_TRUE(canvas && table && item("comparisonRuns"));
+    EXPECT_EQ(table->property("currentIndex").toInt(), 2);
+    const auto nearFirst = canvas->mapToScene({92, canvas->height() - 50});
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, nearFirst.toPoint());
+    EXPECT_EQ(table->property("currentIndex").toInt(), 0);
+    click(window, item("comparisonRuns"));
+    ASSERT_TRUE(waitForFrame(window));
+    ASSERT_TRUE(item("comparisonReport"));
+    ASSERT_TRUE(item("closeComparison"));
+    click(window, item("closeComparison"));
+    EXPECT_EQ(view->result(), current);
+    EXPECT_EQ(view->forceSeries(), history);
+    QTemporaryDir directory;
+    ASSERT_TRUE(directory.isValid());
+    const auto file = QUrl::fromLocalFile(directory.filePath("сравнение.csv"));
+    EXPECT_FALSE(view->saveComparison(QUrl{}));
+    ASSERT_TRUE(view->saveComparison(file));
+    QFile csv(file.toLocalFile());
+    ASSERT_TRUE(csv.open(QIODevice::ReadOnly));
+    const auto header = csv.readLine().trimmed().split(',');
+    for (const auto* column : {"delta_B_minus_A", "change_pct", "shape_A", "shape_B", "size_y_m_A",
+                               "size_y_m_B", "reference_area_m2", "base_cells_per_L_B", "drift_warning_A"})
+    {
+        ASSERT_TRUE(header.contains(column)) << column;
+    }
+    int rows = 0;
+    while (!csv.atEnd())
+    {
+        const auto cells = csv.readLine().trimmed().split(',');
+        ASSERT_EQ(cells.size(), header.size());
+        EXPECT_EQ(cells[0], rows < 7 ? "main" : "sweep");
+        if (rows == 0)
+        {
+            EXPECT_EQ(cells[header.indexOf("shape_A")], "Box");
+            EXPECT_EQ(cells[header.indexOf("shape_B")], "Cube");
+            EXPECT_DOUBLE_EQ(cells[header.indexOf("size_y_m_A")].toDouble(), 0.3);
+            EXPECT_TRUE(cells[header.indexOf("size_y_m_B")].isEmpty());
+            EXPECT_DOUBLE_EQ(cells[header.indexOf("reference_area_m2")].toDouble(), 0.15);
+            EXPECT_EQ(cells[header.indexOf("base_cells_per_L_B")].toInt(), 10);
+            EXPECT_DOUBLE_EQ(cells[header.indexOf("delta_B_minus_A")].toDouble(),
+                             drag.value("delta").toDouble());
+        }
+        ++rows;
+    }
+    EXPECT_EQ(rows, 28);
+    csv.close();
+    click(window, item("language_en"));
+    view->simulate(FlowView::Cube, {}, 500, 300, 200, 6, 0, 10, 10);
+    ASSERT_TRUE(QTest::qWaitFor([&] { return compare->isEnabled(); }, 60000));
+    click(window, compare);
+    ASSERT_TRUE(waitForFrame(window));
+    ASSERT_TRUE(item("comparisonMismatch") && item("comparisonDelta0") && item("replaceBaseline"));
+    EXPECT_TRUE(item("comparisonMismatch")->property("text").toString().contains("speed"));
+    EXPECT_EQ(item("comparisonDelta0")->property("text").toString(), "—");
+    EXPECT_FALSE(item("comparisonSweeps")->isEnabled());
+    ASSERT_TRUE(view->saveComparison(file));
+    ASSERT_TRUE(csv.open(QIODevice::ReadOnly));
+    EXPECT_EQ(csv.readLine().trimmed().split(','), header);
+    const auto mismatch = csv.readLine().trimmed().split(',');
+    ASSERT_EQ(mismatch.size(), header.size());
+    EXPECT_TRUE(mismatch[header.indexOf("delta_B_minus_A")].isEmpty());
+    EXPECT_TRUE(mismatch[header.indexOf("change_pct")].isEmpty());
+    csv.close();
+    saveScreenshot(window, "comparison-mismatch");
+    click(window, item("replaceBaseline"));
+    EXPECT_DOUBLE_EQ(view->comparison().value("referenceArea").toDouble(), 0.25);
+    EXPECT_FALSE(view->comparison().value("speedMismatch").toBool());
+    ASSERT_TRUE(view->pinBaseline(0));
+    EXPECT_DOUBLE_EQ(view->comparison().value("referenceArea").toDouble(),
+                     view->result().value("area").toDouble());
+    click(window, clear);
+    EXPECT_FALSE(view->hasBaseline());
+    EXPECT_FALSE(view->saveComparison(file));
+    EXPECT_EQ(baselineChanges.count(), 2);
+    EXPECT_TRUE(warnings.empty()) << warnings.join("\n").toStdString();
+}
+
 TEST(Viewer, AngleStudy)
 {
     QStringList warnings;
@@ -752,6 +925,13 @@ TEST(Viewer, AngleStudy)
     click(window, open);
     EXPECT_EQ(run->property("text").toString(), "Resume");
     ASSERT_TRUE(waitForFrame(window));
+    // A submitted frame can still have the layout from before the resize. Wait for the dialog's
+    // rightmost controls to fit before measuring the parameters and clicking Resume.
+    ASSERT_TRUE(QTest::qWaitFor([&] {
+        const auto bounds = window->contentItem()->boundingRect();
+        return bounds.contains(step->mapRectToScene(step->boundingRect())) &&
+               bounds.contains(run->mapRectToScene(run->boundingRect()));
+    }));
     qreal edge = 0;
     for (auto* control : {item("sweepElevation"), first, last, step})
     {

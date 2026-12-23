@@ -1,9 +1,7 @@
 #include "AngleStudy.hpp"
-#include "Flow.hpp"
 #include "GridStudy.hpp"
 
 #include <cmath>
-#include <cstddef>
 #include <functional>
 #include <optional>
 #include <stdexcept>
@@ -30,7 +28,7 @@ std::optional<AngleSample> AngleSweep::run(const GridStudyInput& input, int inde
         throw std::invalid_argument("InvalidAngleSweep");
     }
     const auto& s = input.settings();
-    const double scale = 0.5 * airDensity * s.speed * s.speed * referenceArea;
+    const double scale = referenceForce(s.speed, referenceArea);
     if (!(scale > 0) || !std::isfinite(scale))
     {
         throw std::invalid_argument("InvalidAngleSweep");
@@ -43,15 +41,6 @@ std::optional<AngleSample> AngleSweep::run(const GridStudyInput& input, int inde
     {
         return std::nullopt;
     }
-    AngleSample row{azimuth, elevation, *grid, {}};
-    for (std::size_t i = 0; i < row.coefficients.size(); ++i)
-    {
-        row.coefficients[i] = grid->forces[i] / scale;
-        if (!std::isfinite(row.coefficients[i]))
-        {
-            throw std::runtime_error("UnstableFlow");
-        }
-    }
-    return row;
+    return AngleSample{azimuth, elevation, *grid, grid->coefficientsFor(scale)};
 }
 } // namespace flow

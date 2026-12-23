@@ -1,14 +1,17 @@
 #include "FlowView.hpp"
 #include "AngleStudy.hpp"
+#include "Comparison.hpp"
 #include "Flow.hpp"
 #include "GridStudy.hpp"
 #include "Scene.hpp"
 #include "Validation.hpp"
 
 #include <QEvent>
+#include <QFileInfo>
 #include <QIODevice>
 #include <QList>
 #include <QLocale>
+#include <QMetaEnum>
 #include <QMetaObject>
 #include <QQuickItem>
 #include <QSaveFile>
@@ -532,6 +535,63 @@ void FlowView::cancelAngleStudy()
     }
 }
 
+namespace
+{
+QVariantMap pointValues(const flow::AngleSample& point)
+{
+    const auto& g = point.grid;
+    QVariantMap row{{"azimuth", point.azimuth},
+                    {"elevation", point.elevation},
+                    {"area", g.area},
+                    {"time", g.time},
+                    {"drag", g.forces[0]},
+                    {"lift", g.forces[1]},
+                    {"sideForce", g.forces[2]},
+                    {"cd", point.coefficients[0]},
+                    {"cl", point.coefficients[1]},
+                    {"cy", point.coefficients[2]},
+                    {"stable", g.stable},
+                    {"steady", g.steady},
+                    {"geometryWarning", g.geometryWarning},
+                    {"viscosityWarning", g.viscosityWarning},
+                    {"driftWarning", g.driftWarning},
+                    {"oscillationWarning", g.oscillationWarning}};
+    if (g.liftToDrag)
+    {
+        row.insert("liftToDrag", *g.liftToDrag);
+    }
+    return row;
+}
+
+QVariantMap runValues(const flow::RunSnapshot& run, const flow::AngleSample& point)
+{
+    const auto& s = run.settings;
+    auto values = pointValues(point);
+    values.insert("shape", static_cast<int>(s.shape));
+    if (s.shape == flow::Shape::Stl)
+    {
+        values.insert("fileName", QFileInfo(QString::fromStdString(s.stlPath)).fileName());
+    }
+    QVariantList size{s.size.x * 1000};
+    if (s.shape == flow::Shape::Box)
+    {
+        size.append(s.size.y * 1000);
+        size.append(s.size.z * 1000);
+    }
+    values.insert("sizeMm", size);
+    values.insert("speed", s.speed);
+    values.insert("resolution", s.resolution);
+    values.insert("refine", s.refine);
+    values.insert("extraWindows", s.maxExtraWindows);
+    values.insert("points", static_cast<int>(run.points.size()));
+    if (run.axis)
+    {
+        values.insert("axis", static_cast<int>(*run.axis));
+    }
+    return values;
+}
+} // namespace
+
 QVariantMap FlowView::angleStudy() const
 {
     if (!angleSweep_)
@@ -542,28 +602,7 @@ QVariantMap FlowView::angleStudy() const
     rows.reserve(angleRows_.size());
     for (const auto& point : angleRows_)
     {
-        const auto& g = point.grid;
-        QVariantMap row{{"azimuth", point.azimuth},
-                        {"elevation", point.elevation},
-                        {"area", g.area},
-                        {"time", g.time},
-                        {"drag", g.forces[0]},
-                        {"lift", g.forces[1]},
-                        {"sideForce", g.forces[2]},
-                        {"cd", point.coefficients[0]},
-                        {"cl", point.coefficients[1]},
-                        {"cy", point.coefficients[2]},
-                        {"stable", g.stable},
-                        {"steady", g.steady},
-                        {"geometryWarning", g.geometryWarning},
-                        {"viscosityWarning", g.viscosityWarning},
-                        {"driftWarning", g.driftWarning},
-                        {"oscillationWarning", g.oscillationWarning}};
-        if (g.liftToDrag)
-        {
-            row.insert("liftToDrag", *g.liftToDrag);
-        }
-        rows.append(row);
+        rows.append(pointValues(point));
     }
     return {{"axis", static_cast<int>(angleSweep_->axis)},
             {"first", angleSweep_->first},
@@ -604,6 +643,179 @@ bool FlowView::saveAngleStudy(const QUrl& file) const
             csv << ',' << int(g.stable) << ',' << int(g.steady) << ',' << int(g.geometryWarning) << ','
                 << int(g.viscosityWarning) << ',' << int(g.driftWarning) << ',' << int(g.oscillationWarning)
                 << '\n';
+        }
+    });
+}
+
+bool FlowView::canCompare() const noexcept
+{
+    return studyInput_ && !running_ && !studying_ && !sweeping_ && !validating_;
+}
+
+flow::RunSnapshot FlowView::currentRun() const
+{
+    return {studyInput_->settings(), studyInput_->original(),
+            angleSweep_ ? std::optional{angleSweep_->axis} : std::nullopt, angleRows_};
+}
+
+bool FlowView::pinBaseline(double referenceArea)
+{
+    if (!canCompare() || referenceArea < 0 || !std::isfinite(referenceArea))
+    {
+        return false;
+    }
+    const double area = referenceArea > 0 ? referenceArea : studyInput_->original().area;
+    const bool notify = !baseline_;
+    try
+    {
+        const double scale = flow::referenceForce(studyInput_->settings().speed, area);
+        static_cast<void>(studyInput_->original().coefficientsFor(scale));
+        baseline_ = currentRun();
+        baselineArea_ = area;
+    }
+    catch (const std::exception&)
+    {
+        return false;
+    }
+    if (notify)
+    {
+        emit baselineChanged();
+    }
+    return true;
+}
+
+void FlowView::clearBaseline()
+{
+    if (baseline_)
+    {
+        baseline_.reset();
+        baselineArea_ = 0;
+        emit baselineChanged();
+    }
+}
+
+QVariantMap FlowView::comparison() const
+{
+    if (!baseline_ || !canCompare())
+    {
+        return {};
+    }
+    try
+    {
+        const auto current = currentRun();
+        const auto report = flow::compareRuns(*baseline_, current, baselineArea_);
+        QVariantList metrics, aRows, bRows;
+        for (const auto& metric : report.main.metrics)
+        {
+            QVariantMap row;
+            if (metric.a)
+            {
+                row.insert("a", *metric.a);
+            }
+            if (metric.b)
+            {
+                row.insert("b", *metric.b);
+            }
+            if (metric.delta)
+            {
+                row.insert("delta", *metric.delta);
+            }
+            if (metric.relative)
+            {
+                row.insert("relative", *metric.relative);
+            }
+            metrics.append(row);
+        }
+        for (const auto& pair : report.points)
+        {
+            aRows.append(pointValues(pair.a));
+            bRows.append(pointValues(pair.b));
+        }
+        return {{"a", runValues(*baseline_, report.main.a)},
+                {"b", runValues(current, report.main.b)},
+                {"referenceArea", baselineArea_},
+                {"speedMismatch", report.speedMismatch},
+                {"gridMismatch", report.gridMismatch},
+                {"durationMismatch", report.durationMismatch},
+                {"directionMismatch", report.directionMismatch},
+                {"metrics", metrics},
+                {"aRows", aRows},
+                {"bRows", bRows}};
+    }
+    catch (const std::exception& e)
+    {
+        return {{"error", QString::fromUtf8(e.what())}};
+    }
+}
+
+bool FlowView::saveComparison(const QUrl& file) const
+{
+    if (!baseline_ || !canCompare())
+    {
+        return false;
+    }
+    return saveCsv(file, [&](QTextStream& csv) {
+        const auto current = currentRun();
+        const auto report = flow::compareRuns(*baseline_, current, baselineArea_);
+        csv << "case,reference_area_m2,metric,A,B,delta_B_minus_A,change_pct";
+        for (const char side : {'A', 'B'})
+        {
+            for (const auto* column :
+                 {"shape", "size_x_m", "size_y_m", "size_z_m", "azimuth_deg", "elevation_deg", "speed_m_s",
+                  "projected_m2", "base_cells_per_L", "wall_cells_per_L", "max_extra_windows", "time_s",
+                  "stable", "steady", "geometry_warning", "viscosity_warning", "drift_warning",
+                  "oscillation_warning"})
+            {
+                csv << ',' << column << '_' << side;
+            }
+        }
+        csv << '\n';
+        const auto shapes = QMetaEnum::fromType<Shape>();
+        const auto writeRun = [&](const flow::Settings& s, const flow::AngleSample& point) {
+            const auto& g = point.grid;
+            csv << ',' << shapes.valueToKey(static_cast<int>(s.shape)) << ',' << s.size.x << ',';
+            if (s.shape == flow::Shape::Box)
+            {
+                csv << s.size.y << ',' << s.size.z;
+            }
+            else
+            {
+                csv << ',';
+            }
+            csv << ',' << point.azimuth << ',' << point.elevation << ',' << s.speed << ',' << g.area << ','
+                << g.resolution << ',' << g.wallResolution << ',' << s.maxExtraWindows << ',' << g.time << ','
+                << int(g.stable) << ',' << int(g.steady) << ',' << int(g.geometryWarning) << ','
+                << int(g.viscosityWarning) << ',' << int(g.driftWarning) << ',' << int(g.oscillationWarning);
+        };
+        const auto writePoint = [&](const char* name, const flow::ComparisonPoint& pair) {
+            static constexpr std::array names{"drag_N", "lift_N", "side_force_N", "Cd",
+                                              "Cl",     "Cy",     "lift_to_drag"};
+            for (std::size_t i = 0; i < pair.metrics.size(); ++i)
+            {
+                const auto& m = pair.metrics[i];
+                csv << name << ',' << baselineArea_ << ',' << names[i];
+                for (const auto& value : {m.a, m.b, m.delta})
+                {
+                    csv << ',';
+                    if (value)
+                    {
+                        csv << *value;
+                    }
+                }
+                csv << ',';
+                if (m.relative)
+                {
+                    csv << 100 * *m.relative;
+                }
+                writeRun(baseline_->settings, pair.a);
+                writeRun(current.settings, pair.b);
+                csv << '\n';
+            }
+        };
+        writePoint("main", report.main);
+        for (const auto& pair : report.points)
+        {
+            writePoint("sweep", pair);
         }
     });
 }

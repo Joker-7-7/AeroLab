@@ -229,6 +229,26 @@ original main run, even when that direction lies outside the range.
 The [time checks](#time-convergence) keep each point's own projected area.
 L/D uses the signed mean forces and is absent at zero drag.
 
+## Comparing models
+
+[compareRuns](../src/Comparison.cpp) divides each mean force by `qS`,
+using that run's dynamic pressure and the area fixed when saving A.
+This applies to both main runs and every matched sweep point. The
+original projected areas and convergence checks stay with each sample.
+
+Differences require equal speeds, flow angles, base resolutions, refinement
+modes, tunnel dimensions and extension budgets. The actual simulated times
+may differ. For sweeps on the same axis, the comparison pairs completed
+points with identical azimuth and elevation, without interpolation. The
+main runs can differ in the swept angle.
+
+Each difference is `B − A`. The percentage is `100 (B − A) / |A|`.
+For a force and its coefficient, omit percentages when the magnitude of
+A's coefficient on its own projected area is below 0.1. This follows the
+[grid comparison](#comparing-grids) threshold independently of the chosen
+reference area. For L/D, apply the same threshold to `|L/D|` of A.
+An undefined ratio on either side leaves both changes empty.
+
 ## Sphere drag validation
 
 The [validation series](validation.md#sphere-drag-at-low-reynolds-numbers) uses the same

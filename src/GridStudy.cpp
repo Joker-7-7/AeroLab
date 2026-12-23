@@ -39,6 +39,24 @@ GridSample gridSample(const Domain& d, const Result& r)
 }
 } // namespace
 
+std::array<double, 3> GridSample::coefficientsFor(double scale) const
+{
+    if (!(scale > 0) || !std::isfinite(scale))
+    {
+        throw std::invalid_argument("InvalidSettings");
+    }
+    std::array<double, 3> values;
+    for (std::size_t i = 0; i < values.size(); ++i)
+    {
+        values[i] = forces[i] / scale;
+        if (!std::isfinite(values[i]))
+        {
+            throw std::runtime_error("UnstableFlow");
+        }
+    }
+    return values;
+}
+
 GridStudy compareGrids(const std::array<GridSample, 3>& samples)
 {
     // Below 0.1, use absolute bands of 0.002 and 0.005 so tiny transverse loads

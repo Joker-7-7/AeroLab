@@ -1,6 +1,7 @@
 #pragma once
 
 #include "AngleStudy.hpp"
+#include "Comparison.hpp"
 #include "Flow.hpp"
 #include "GridStudy.hpp"
 #include "Scene.hpp"
@@ -43,6 +44,7 @@ class FlowView : public QQuickVTKItem
     Q_PROPERTY(int angleProgress READ angleProgress NOTIFY statusChanged)
     Q_PROPERTY(QString angleError READ angleError NOTIFY statusChanged)
     Q_PROPERTY(QVariantMap angleStudy READ angleStudy NOTIFY angleStudyChanged)
+    Q_PROPERTY(bool hasBaseline READ hasBaseline NOTIFY baselineChanged)
     Q_PROPERTY(bool validating READ validating NOTIFY statusChanged)
     Q_PROPERTY(int validationProgress READ validationProgress NOTIFY statusChanged)
     Q_PROPERTY(QString validationError READ validationError NOTIFY statusChanged)
@@ -114,6 +116,7 @@ class FlowView : public QQuickVTKItem
     int angleProgress() const noexcept { return angleProgress_; }
     QString angleError() const { return angleError_; }
     [[nodiscard]] QVariantMap angleStudy() const;
+    bool hasBaseline() const noexcept { return baseline_.has_value(); }
     bool validating() const noexcept { return validating_; }
     int validationProgress() const noexcept { return validationProgress_; }
     QString validationError() const { return validationError_; }
@@ -139,6 +142,12 @@ class FlowView : public QQuickVTKItem
     Q_INVOKABLE void startAngleStudy(SweepAxis axis, int first, int last, int step, double area);
     Q_INVOKABLE void cancelAngleStudy();
     [[nodiscard]] Q_INVOKABLE bool saveAngleStudy(const QUrl& file) const;
+    // Pin the completed run and published sweep points for this session. Zero uses A's projection in m².
+    [[nodiscard]] Q_INVOKABLE bool pinBaseline(double referenceArea);
+    Q_INVOKABLE void clearBaseline();
+    // On-demand scalar comparison against the current positive-speed result.
+    [[nodiscard]] Q_INVOKABLE QVariantMap comparison() const;
+    [[nodiscard]] Q_INVOKABLE bool saveComparison(const QUrl& file) const;
     // Independent sphere cases. Resume from the first unfinished case after cancellation.
     Q_INVOKABLE void startValidation();
     Q_INVOKABLE void cancelValidation();
@@ -149,6 +158,7 @@ class FlowView : public QQuickVTKItem
   signals:
     void statusChanged();
     void angleStudyChanged();
+    void baselineChanged();
     void validationRowsChanged();
     void displayChanged();
 
@@ -162,6 +172,8 @@ class FlowView : public QQuickVTKItem
     // Returns whether the caller needs to notify angleStudyChanged after the transition.
     [[nodiscard]] bool clearRun();
     void clearStudy();
+    [[nodiscard]] bool canCompare() const noexcept;
+    [[nodiscard]] flow::RunSnapshot currentRun() const;
     // Apply on the GUI thread only if the originating job is still current.
     // The update owns its inputs and emits the notifications for the values it changes.
     void post(std::stop_token stop, std::function<void()> update);
@@ -196,6 +208,9 @@ class FlowView : public QQuickVTKItem
     bool sweeping_ = false;
     int angleProgress_ = 0;
     QString angleError_;
+    // Independent of the active job. No fields, surfaces or worker state are retained.
+    std::optional<flow::RunSnapshot> baseline_;
+    double baselineArea_ = 0;
     std::vector<flow::SphereComparison> validation_;
     bool validating_ = false;
     int validationProgress_ = 0;
