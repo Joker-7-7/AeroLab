@@ -49,6 +49,7 @@ ColumnLayout {
                 TextInput {
                     id: edit
                     objectName: "parameterInput"
+                    Accessible.name: control.title
                     Layout.fillWidth: true
                     color: "#eef6ff"
                     selectionColor: "#26746f"
@@ -58,7 +59,8 @@ ColumnLayout {
                     selectByMouse: true
                     maximumLength: 8
                     clip: true
-                    text: control.formattedValue
+                    // Keep the user's text intact until commit, including a partial decimal.
+                    Component.onCompleted: text = control.formattedValue
                     validator: RegularExpressionValidator { regularExpression: /-?[0-9]*[.,]?[0-9]*/ }
                     onEditingFinished: control.commit(text)
                     onAccepted: focus = false
@@ -76,6 +78,7 @@ ColumnLayout {
     Slider {
         id: slider
         objectName: "parameterSlider"
+        Accessible.name: control.title
         Layout.fillWidth: true
         implicitHeight: 23
         from: control.minimum

@@ -27,13 +27,19 @@ constructing `QGuiApplication`. It selects the Qt Quick backend through
 VTK, then applies the [OpenGL version](../README.md#building-and-testing)
 to the default surface format while preserving VTK's framebuffer settings.
 
+[FlowView](../src/FlowView.hpp) exposes the core's shape identifiers to
+QML as an enum. The density label and uniform grid dimensions use its
+constant properties backed by `flow::airDensity` and `flow::TunnelSize`.
+
 ## One simulation
 
 1. On the GUI thread, `FlowView::simulate` converts millimeters to meters
    and maps `GridMode` to the solver's refinement setting. It cancels the
    previous request and queues the new settings and stop token by value
-   before emitting `statusChanged`. A signal handler can synchronously
-   start a replacement run. The view's pool runs one job at a time.
+   before notifying observers. Replacing a run at zero progress can leave
+   all exposed properties unchanged, in which case no signal is needed.
+   A `statusChanged` handler can synchronously start a replacement run.
+   The view's pool runs one job at a time.
 2. The worker calls `prepare`, `solve` and `trace`. The solver can use OpenMP
    internally. Progress callbacks run synchronously. A preview field is
    borrowed for the callback, so the worker traces it before returning.

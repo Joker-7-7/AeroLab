@@ -2,6 +2,7 @@
 
 #include "Flow.hpp"
 
+#include <array>
 #include <span>
 
 namespace flow::lattice

@@ -1,8 +1,11 @@
 #include "FlowView.hpp"
 
+#include <QCoreApplication>
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
+#include <QQmlEngine>
 #include <QQuickStyle>
+#include <QUrl>
 
 #ifdef Q_OS_WIN
 extern "C"

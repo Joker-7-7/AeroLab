@@ -1,8 +1,14 @@
 #include "GridStudy.hpp"
+#include "Flow.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
 #include <stdexcept>
+#include <stop_token>
 
 namespace flow
 {
@@ -35,7 +41,7 @@ GridStudy compareGrids(const std::array<GridSample, 3>& samples)
     constexpr double minimumScale = 0.1, low = 0.02, high = 0.05;
     GridStudy study{samples};
     const int ratio = samples.front().wallResolution == samples.front().resolution ? 1 : 2;
-    for (size_t i = 0; i < samples.size(); ++i)
+    for (std::size_t i = 0; i < samples.size(); ++i)
     {
         const auto& row = samples[i];
         if (row.resolution < 6 || row.resolution > 24 || row.wallResolution != ratio * row.resolution ||
@@ -44,7 +50,7 @@ GridStudy compareGrids(const std::array<GridSample, 3>& samples)
         {
             throw std::invalid_argument("InvalidSettings");
         }
-        for (size_t j = 0; j < row.coefficients.size(); ++j)
+        for (std::size_t j = 0; j < row.coefficients.size(); ++j)
         {
             const double value = row.coefficients[j];
             if (!std::isfinite(value) || !std::isfinite(row.forces[j]))
@@ -91,10 +97,10 @@ GridStudyInput::GridStudyInput(const Settings& settings, const Domain& domain, c
     : settings_(settings), surface_(domain.surface), original_(gridSample(domain, result))
 {
     const std::int64_t cells = domain.resolution;
-    if (!surface_ || !(settings.speed > 0) || settings.resolution != domain.resolution ||
-        settings.refine != domain.fine.has_value() || !settings.tunnel.valid() ||
-        domain.nx != cells * settings.tunnel.length || domain.ny != cells * settings.tunnel.width ||
-        domain.nz != domain.ny)
+    if (!surface_ || !(settings.speed > 0) || !std::isfinite(settings.speed) ||
+        settings.resolution != domain.resolution || settings.refine != domain.fine.has_value() ||
+        !settings.tunnel.valid() || domain.nx != cells * settings.tunnel.length ||
+        domain.ny != cells * settings.tunnel.width || domain.nz != domain.ny)
     {
         throw std::invalid_argument("InvalidSettings");
     }
@@ -110,7 +116,7 @@ std::optional<GridStudy> GridStudyInput::run(std::array<int, 3> resolutions, std
     }
     auto settings = settings_;
     std::array<GridSample, 3> samples;
-    for (size_t i = 0; i < resolutions.size(); ++i)
+    for (std::size_t i = 0; i < resolutions.size(); ++i)
     {
         if (stop.stop_requested())
         {

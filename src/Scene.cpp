@@ -1,5 +1,7 @@
 #include "Scene.hpp"
+#include "Flow.hpp"
 
+#include <vtkActor.h>
 #include <vtkArrowSource.h>
 #include <vtkBoundingBox.h>
 #include <vtkCamera.h>
@@ -9,6 +11,8 @@
 #include <vtkDataObject.h>
 #include <vtkFloatArray.h>
 #include <vtkLight.h>
+#include <vtkMapper.h>
+#include <vtkNew.h>
 #include <vtkObjectFactory.h>
 #include <vtkPointData.h>
 #include <vtkPoints.h>
@@ -16,8 +20,10 @@
 #include <vtkPolyDataMapper.h>
 #include <vtkProperty.h>
 #include <vtkRenderWindow.h>
+#include <vtkRenderer.h>
 #include <vtkShaderProperty.h>
 #include <vtkTubeFilter.h>
+#include <vtkType.h>
 #include <vtkUniforms.h>
 
 #include <algorithm>

@@ -6,9 +6,11 @@
 #include <vtkColorTransferFunction.h>
 #include <vtkNew.h>
 #include <vtkObject.h>
+#include <vtkRenderWindow.h>
 #include <vtkRenderer.h>
 
 #include <cmath>
+#include <memory>
 
 struct Snapshot
 {

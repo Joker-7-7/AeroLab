@@ -8,14 +8,19 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
-#include <fstream>
+#include <cstddef>
 #include <initializer_list>
+#include <ios>
 #include <iostream>
 #include <limits>
 #include <numbers>
 #include <numeric>
+#include <stdexcept>
+#include <stop_token>
 #include <utility>
+#include <vector>
 
 using namespace flow;
 
@@ -31,7 +36,7 @@ void checkSameWalls(const Grid& actual, const Grid& expected, double tolerance)
     ASSERT_EQ(actual.nz, expected.nz);
     ASSERT_EQ(actual.solid, expected.solid);
     ASSERT_EQ(actual.wallCuts.size(), expected.wallCuts.size());
-    for (size_t i = 0; i < actual.wallCuts.size(); ++i)
+    for (std::size_t i = 0; i < actual.wallCuts.size(); ++i)
     {
         const auto& cut = actual.wallCuts[i];
         ASSERT_EQ(cut.wall, expected.wallCuts[i].wall);
@@ -53,7 +58,7 @@ void checkBoxCuts(const Domain& d, Vec3 size)
 {
     const Grid& grid = d.fine ? static_cast<const Grid&>(*d.fine) : d;
     ASSERT_FALSE(grid.wallCuts.empty());
-    size_t links = 0;
+    std::size_t links = 0;
     lattice::forEachWallLink(grid, [&](int, int, int) { ++links; });
     ASSERT_EQ(grid.wallCuts.size(), links);
     for (const auto& cut : grid.wallCuts)
@@ -144,7 +149,7 @@ TEST(Geometry, SphereIndependentOfRenderMeshOrientation)
     EXPECT_EQ(straight.solid, tilted.solid);
     ASSERT_FALSE(tilted.wallCuts.empty());
     ASSERT_EQ(straight.wallCuts.size(), tilted.wallCuts.size());
-    for (size_t i = 0; i < straight.wallCuts.size(); ++i)
+    for (std::size_t i = 0; i < straight.wallCuts.size(); ++i)
     {
         ASSERT_DOUBLE_EQ(straight.wallCuts[i].fraction, tilted.wallCuts[i].fraction);
     }
@@ -189,10 +194,11 @@ TEST(Geometry, DetectsDisconnectedPlatesOnTheWallGrid)
     // At 30 degrees the surface-distance test alone misses the gap between strips.
     const StlFile file;
     {
-        std::ofstream out(file.path);
+        auto out = file.open();
         out << "solid plate\n";
         writeBlock(out, {-500, -250, -5}, {500, 250, 5});
         out << "endsolid plate\n";
+        out.close();
     }
     s.shape = Shape::Stl;
     s.stlPath = file.path;
@@ -219,7 +225,7 @@ TEST(Geometry, ClosedAndOpenStl)
 {
     const StlFile file;
     const auto writeTetra = [&](bool closed) {
-        std::ofstream out(file.path);
+        auto out = file.open();
         out << "solid tetra\n";
         const char* p[] = {"10 10 10", "20 10 10", "10 20 10", "10 10 20"};
         const int faces[][3] = {{0, 2, 1}, {0, 1, 3}, {0, 3, 2}, {1, 2, 3}, {0, 2, 1}};
@@ -234,6 +240,7 @@ TEST(Geometry, ClosedAndOpenStl)
             out << "endloop\nendfacet\n";
         }
         out << "endsolid tetra\n";
+        out.close();
     };
     Settings s;
     s.shape = Shape::Stl;
@@ -249,7 +256,7 @@ TEST(Geometry, ClosedAndOpenStl)
     const auto aligned = prepare(s);
     // Non-negative integer offsets from the right-angle vertex with x + y + z <= 9.
     EXPECT_EQ(std::count(aligned.solid.begin(), aligned.solid.end(), 1), 220);
-    size_t links = 0;
+    std::size_t links = 0;
     lattice::forEachWallLink(aligned, [&](int, int, int) { ++links; });
     EXPECT_EQ(aligned.wallCuts.size(), links);
     for (const auto& cut : aligned.wallCuts)
@@ -260,10 +267,11 @@ TEST(Geometry, ClosedAndOpenStl)
     writeTetra(false);
     EXPECT_THROW(prepare(s), std::runtime_error);
     {
-        std::ofstream out(file.path, std::ios::binary);
+        auto out = file.open(std::ios::binary);
         std::array<char, 84> header{};
         header[83] = 0x7f;
         out.write(header.data(), header.size());
+        out.close();
     }
     EXPECT_THROW(prepare(s), std::runtime_error);
 }
@@ -277,10 +285,11 @@ TEST(Geometry, StlMatchesAnalyticBoxOnBothGrids)
                      << size.x << ' ' << size.y << ' ' << size.z << " N=" << resolution
                      << " angles=" << azimuth << ' ' << elevation << " refine=" << refine);
         {
-            std::ofstream out(file.path);
+            auto out = file.open();
             out << "solid block\n";
             writeBlock(out, size * (-scale / 2), size * (scale / 2));
             out << "endsolid block\n";
+            out.close();
         }
         Settings s;
         s.shape = Shape::Box;
@@ -319,12 +328,13 @@ TEST(Geometry, StlKeepsCavityOpenUpToItsInnerFaces)
 {
     const StlFile file;
     {
-        std::ofstream out(file.path);
+        auto out = file.open();
         out << "solid shell\n";
         writeBlock(out, {-500, -500, -500}, {500, 500, 500});
         // Reverse the winding for the inner shell.
         writeBlock(out, {250, 250, 250}, {-250, -250, -250});
         out << "endsolid shell\n";
+        out.close();
     }
     Settings s;
     s.shape = Shape::Stl;
@@ -346,11 +356,12 @@ TEST(Geometry, StlUsesFirstHitEvenWhenLinkEndsOnAnotherSurface)
 {
     const StlFile file;
     {
-        std::ofstream out(file.path);
+        auto out = file.open();
         out << "solid blocks\n";
         writeBlock(out, {-500, -200, -200}, {-470, 200, 200});
         writeBlock(out, {-450, -200, -200}, {500, 200, 200});
         out << "endsolid blocks\n";
+        out.close();
     }
     Settings s;
     s.shape = Shape::Stl;
@@ -418,11 +429,12 @@ TEST(Geometry, StlChecksInnerShellEvenIfOuterBlockCoversIt)
 {
     const StlFile file;
     {
-        std::ofstream out(file.path);
+        auto out = file.open();
         out << "solid cavity\n";
         fixtures::writeBlock(out, {-500, -500, -500}, {500, 500, 500});
         fixtures::writeBlock(out, {40, 40, 40}, {-40, -40, -40});
         out << "endsolid cavity\n";
+        out.close();
     }
     Settings s;
     s.shape = Shape::Stl;
@@ -581,7 +593,7 @@ TEST(Geometry, NozzleThroatFollowsStlAcrossGrids)
         EXPECT_NEAR(d.area, area, 0.001);
         // Check every transverse link from inside the cylindrical throat, including diagonals.
         int checked = 0;
-        size_t links = 0;
+        std::size_t links = 0;
         lattice::forEachWallLink(d, [&](int wall, int fluid, int q) {
             ASSERT_LT(links, d.wallCuts.size());
             const auto& cut = d.wallCuts[links++];
@@ -633,7 +645,7 @@ TEST(Refinement, LocalWallsMatchUniformFineGrid)
                   std::count(full.solid.begin(), full.solid.end(), 1));
         ASSERT_FALSE(f.wallCuts.empty());
         ASSERT_EQ(f.wallCuts.size(), full.wallCuts.size());
-        for (size_t i = 0; i < f.wallCuts.size(); ++i)
+        for (std::size_t i = 0; i < f.wallCuts.size(); ++i)
         {
             const auto& cut = f.wallCuts[i];
             const int x = cut.wall % f.nx, y = cut.wall / f.nx % f.ny, z = cut.wall / (f.nx * f.ny);
@@ -879,7 +891,7 @@ TEST(Validation, ExpandedTunnelsKeepTheSameWallGeometry)
             else
             {
                 ASSERT_EQ(expanded.wallCuts.size(), base.wallCuts.size());
-                for (size_t i = 0; i < base.wallCuts.size(); ++i)
+                for (std::size_t i = 0; i < base.wallCuts.size(); ++i)
                 {
                     const auto delta =
                         cutPosition(expanded, expanded.wallCuts[i]) - cutPosition(base, base.wallCuts[i]);
@@ -960,6 +972,14 @@ TEST(Validation, RejectsInvalidCaseAndStopsWithoutReportingPartialValues)
 TEST(Solver, RejectsInconsistentGridAndWallsAtBoundary)
 {
     auto d = prepare({});
+    const auto origin = d.origin;
+    d.origin.x = std::numeric_limits<double>::quiet_NaN();
+    EXPECT_THROW(solve(d, 12), std::invalid_argument);
+    d.origin = origin;
+    const int width = d.ny;
+    d.ny = d.nz = std::numeric_limits<int>::max();
+    EXPECT_THROW(d.validate(), std::invalid_argument);
+    d.ny = d.nz = width;
     d.solid[0] = 1;
     EXPECT_THROW(solve(d, 12), std::invalid_argument);
     d.solid[0] = 0;
@@ -1083,7 +1103,7 @@ void checkWindowFields(const Domain& d, double speed, const Result& a, const Res
     }
 
     double ab = 0, bc = 0, volume = 0;
-    for (size_t i = 0; i < d.nodeCount(); ++i)
+    for (std::size_t i = 0; i < d.nodeCount(); ++i)
     {
         const bool fine = i >= d.solid.size();
         const Grid& grid = fine ? static_cast<const Grid&>(*d.fine) : d;
@@ -1107,12 +1127,12 @@ void checkWindowFields(const Domain& d, double speed, const Result& a, const Res
     const double dx = d.length / (d.fine ? d.fine->resolution : d.resolution);
     const double unit = dx / c.forceHistory.front().time;
     const auto mismatch = [&](const Result& r) {
-        const auto flux = [&](size_t i) {
+        const auto flux = [&](std::size_t i) {
             const double density = airDensity + 3 * r.pressure[i] / (unit * unit);
             return density * r.velocity[i].x;
         };
         double in = 0, out = 0;
-        for (size_t i = 0; i < d.solid.size(); i += d.nx)
+        for (std::size_t i = 0; i < d.solid.size(); i += d.nx)
         {
             in += flux(i);
             out += flux(i + d.nx - 1);
@@ -1149,7 +1169,7 @@ TEST(Solver, AdaptiveRunPreservesStartupAndMovesTheAveragingWindow)
         const int ratio = refine ? 2 : 1;
         const int count = ratio * window;
         ASSERT_EQ(r.forceHistory.size(), ratio * r.steps);
-        for (size_t i = 0; i < fixed.forceHistory.size(); ++i)
+        for (std::size_t i = 0; i < fixed.forceHistory.size(); ++i)
         {
             EXPECT_DOUBLE_EQ(r.forceHistory[i].time, fixed.forceHistory[i].time);
             EXPECT_DOUBLE_EQ(r.forceHistory[i].drag, fixed.forceHistory[i].drag);
@@ -1364,7 +1384,7 @@ TEST(Refinement, PreservesFreeStreamAndHandlesCancellation)
     EXPECT_EQ(result.drag, 0);
     ASSERT_EQ(result.velocity.size(), d.nodeCount());
     ASSERT_EQ(result.pressure.size(), d.nodeCount());
-    for (size_t i = 0; i < d.nodeCount(); ++i)
+    for (std::size_t i = 0; i < d.nodeCount(); ++i)
     {
         ASSERT_NEAR(result.pressure[i], 0, 0.1);
         const auto error = result.velocity[i] - Vec3{s.speed, 0, 0};
@@ -1389,7 +1409,7 @@ TEST(Refinement, SphereForceUsesFineStepAndWakeReachesCoarseGrid)
     // wall, every fine impulse must match the uniform grid, including during spin-up.
     ASSERT_GE(local.forceHistory.size(), 4u);
     ASSERT_GE(full.forceHistory.size(), 4u);
-    for (size_t i = 0; i < 4; ++i)
+    for (std::size_t i = 0; i < 4; ++i)
     {
         SCOPED_TRACE(i);
         EXPECT_DOUBLE_EQ(local.forceHistory[i].time, full.forceHistory[i].time);
@@ -1419,7 +1439,7 @@ TEST(Refinement, BoxDragDoesNotAlternateBetweenFineSteps)
     ASSERT_EQ(r.forceHistory.size(), 2u * r.steps);
     double squaredJump = 0;
     int pairs = 0;
-    for (size_t i = 0; i < r.forceHistory.size(); i += 2)
+    for (std::size_t i = 0; i < r.forceHistory.size(); i += 2)
     {
         const auto& a = r.forceHistory[i];
         const auto& b = r.forceHistory[i + 1];
@@ -1547,7 +1567,7 @@ TEST(GridStudy, ReusesCompletedRunAndPreservesGridModeAndDuration)
             EXPECT_EQ(row.wallResolution, (6 + i) * (refine ? 2 : 1));
             const int nominal = static_cast<int>(std::ceil(6.0 * (6 + i) / 0.055));
             EXPECT_EQ(row.steps, nominal + nominal / 6);
-            for (size_t j = 0; j < row.forces.size(); ++j)
+            for (std::size_t j = 0; j < row.forces.size(); ++j)
             {
                 EXPECT_NEAR(row.forces[j], row.coefficients[j] * r.dynamicPressure * d.area, 1e-10);
             }
@@ -1563,6 +1583,9 @@ TEST(GridStudy, RejectsInvalidInputAndDiscardsCancelledSeries)
     EXPECT_THROW(GridStudyInput(s, d, solve(d, 0)), std::invalid_argument);
     const auto result = solve(d, s.speed);
     auto other = s;
+    other.speed = std::numeric_limits<double>::infinity();
+    EXPECT_THROW(GridStudyInput(other, d, result), std::invalid_argument);
+    other.speed = s.speed;
     other.tunnel = {8, 8};
     EXPECT_THROW(GridStudyInput(other, d, result), std::invalid_argument);
     other.tunnel = {12, 4};
@@ -1591,10 +1614,11 @@ TEST(GridStudy, RejectsChangedStlBetweenResolutions)
 {
     const StlFile file;
     const auto write = [&](double width) {
-        std::ofstream out(file.path);
+        auto out = file.open();
         out << "solid block\n";
         writeBlock(out, {-width, -500, -300}, {width, 500, 300});
         out << "endsolid block\n";
+        out.close();
     };
     write(400);
     Settings s{.shape = Shape::Stl, .stlPath = file.path, .resolution = 6};
@@ -1654,7 +1678,7 @@ TEST_P(SphereGrid, DragWakeAndStationaryInterior)
     EXPECT_NEAR(r.pressure[d.index(5 * n / 2 - 1, 2 * n, 2 * n)], dynamicPressure, 0.5 * dynamicPressure);
     EXPECT_LT(r.pressure[d.index(38 * n / 10, 2 * n, 2 * n)], 0);
     EXPECT_LT(r.velocity[d.index(38 * n / 10, 2 * n, 2 * n)].x, 0.85 * s.speed);
-    for (size_t i = 0; i < r.velocity.size(); ++i)
+    for (std::size_t i = 0; i < r.velocity.size(); ++i)
     {
         const auto v = r.velocity[i];
         ASSERT_TRUE(std::isfinite(v.dot(v)));
@@ -1814,7 +1838,7 @@ TEST(Visualization, PressureInterpolationExcludesSolidNodes)
     const auto d = prepare({});
     std::vector<Vec3> velocity(d.solid.size(), {1, 0, 0});
     std::vector<double> pressure(d.solid.size(), -12.5);
-    for (size_t i = 0; i < d.solid.size(); ++i)
+    for (std::size_t i = 0; i < d.solid.size(); ++i)
     {
         if (d.solid[i])
         {
@@ -1844,7 +1868,7 @@ TEST(Visualization, TravelTimeUsesLocalVelocityAlongReversedFlow)
     std::fill(d.solid.begin(), d.solid.end(), 0);
     std::vector<Vec3> velocity(d.solid.size());
     std::vector<double> pressure(d.solid.size());
-    for (size_t i = 0; i < velocity.size(); ++i)
+    for (std::size_t i = 0; i < velocity.size(); ++i)
     {
         const double x = d.position({double(i % d.nx), 0, 0}).x;
         velocity[i] = {-s.speed * (1.0 + 0.2 * x), 0, 0};
@@ -1856,7 +1880,7 @@ TEST(Visualization, TravelTimeUsesLocalVelocityAlongReversedFlow)
     const auto& line = lines.front();
     ASSERT_GT(line.size(), 1);
     EXPECT_EQ(line.front().travelTime, 0);
-    for (size_t i = 1; i < line.size(); ++i)
+    for (std::size_t i = 1; i < line.size(); ++i)
     {
         // The flow frame's X axis points along world Y.
         const auto& a = line[i - 1];

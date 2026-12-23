@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtCore
 import QtQuick.Controls.Basic
@@ -30,7 +32,7 @@ ApplicationWindow {
         Qt.uiLanguage = code === "en" ? "" : "ru"
     }
 
-    property int shape: 0
+    property int shape: FlowView.Sphere
     property url stl
     property int quality: 0
     property int durationMode: 0
@@ -41,8 +43,8 @@ ApplicationWindow {
     readonly property bool ready: view.progress === 100 && !delay.running
     readonly property bool busy: view.running || delay.running
     readonly property string fileName: decodeURIComponent(stl.toString().split("/").pop())
-    readonly property string modelName: shape === 3 ? fileName
-                                          : shape === 2 ? qsTr("Rectangular box") : names[shape]
+    readonly property string modelName: shape === FlowView.Stl ? fileName
+                                          : shape === FlowView.Box ? qsTr("Rectangular box") : names[shape]
     readonly property var numbers: view.result
     readonly property string status: view.error ? qsTr("Error") : busy ? qsTr("Running %1%").arg(view.progress)
                                             : ready ? qsTr("Ready") : qsTr("Stopped")
@@ -78,7 +80,7 @@ ApplicationWindow {
     }
     function openStl(file) {
         stl = file
-        shape = 3
+        shape = FlowView.Stl
         run()
     }
 
@@ -181,6 +183,7 @@ ApplicationWindow {
         id: item
         property bool highlight: false
         property bool filled: false
+        Accessible.name: item.text
         hoverEnabled: true
         horizontalPadding: 13
         implicitHeight: 34
@@ -209,6 +212,7 @@ ApplicationWindow {
     }
     component Toggle: AbstractButton {
         id: check
+        Accessible.name: check.text
         checkable: true
         checked: true
         hoverEnabled: true
@@ -240,19 +244,20 @@ ApplicationWindow {
         opacity: enabled ? 1 : 0.48
     }
     component ForceRow: RowLayout {
+        id: forceRow
         required property color tint
         required property string title
         required property var newtons
         spacing: 7
-        Rectangle { implicitWidth: 9; implicitHeight: 9; radius: 5; color: parent.tint }
+        Rectangle { implicitWidth: 9; implicitHeight: 9; radius: 5; color: forceRow.tint }
         Label {
             Layout.fillWidth: true
-            text: parent.title
+            text: forceRow.title
             font.pixelSize: 13
             color: "#c3d2e4"
         }
         Label {
-            text: root.format(parent.newtons, 2) + " " + qsTr("N")
+            text: root.format(forceRow.newtons, 2) + " " + qsTr("N")
             font.pixelSize: 13
             font.weight: Font.DemiBold
             color: "#edf5ff"
@@ -262,6 +267,8 @@ ApplicationWindow {
         id: dimension
         required property string title
         required property real value
+        signal edited()
+        onValueChanged: if (!input.activeFocus) input.text = String(value)
         Layout.fillWidth: true
         Layout.preferredWidth: 1
         spacing: 6
@@ -283,10 +290,12 @@ ApplicationWindow {
                 spacing: 2
                 TextInput {
                     id: input
+                    objectName: "dimensionInput"
                     Layout.fillWidth: true
                     color: "#e5eef7"
                     font.pixelSize: 14
-                    text: dimension.value
+                    Accessible.name: dimension.title
+                    Component.onCompleted: text = String(dimension.value)
                     selectByMouse: true
                     clip: true
                     maximumLength: 6
@@ -296,7 +305,7 @@ ApplicationWindow {
                         text = String(updated)
                         if (updated !== dimension.value) {
                             dimension.value = updated
-                            root.change()
+                            dimension.edited()
                         }
                     }
                     onAccepted: focus = false
@@ -340,7 +349,11 @@ ApplicationWindow {
                 Label { text: "AeroLab"; color: "#f5f8fc"; font.pixelSize: 23; font.weight: Font.DemiBold }
                 Rectangle {
                     visible: subtitle.visible
-                    Layout.leftMargin: 9; Layout.rightMargin: 9; width: 1; height: 23; color: "#334355"
+                    Layout.leftMargin: 9
+                    Layout.rightMargin: 9
+                    implicitWidth: 1
+                    implicitHeight: 23
+                    color: "#334355"
                 }
                 Label {
                     id: subtitle
@@ -409,7 +422,13 @@ ApplicationWindow {
                         }
                     }
                 }
-                Rectangle { Layout.leftMargin: 3; Layout.rightMargin: 3; width: 1; height: 23; color: "#334355" }
+                Rectangle {
+                    Layout.leftMargin: 3
+                    Layout.rightMargin: 3
+                    implicitWidth: 1
+                    implicitHeight: 23
+                    color: "#334355"
+                }
                 Action { objectName: "aboutButton"; text: qsTr("About the simulation"); onClicked: info.open() }
             }
         }
@@ -454,7 +473,7 @@ ApplicationWindow {
                                         selected: root.shape === index
                                         objectName: "shape" + index
                                         onClicked: {
-                                            if (index === 3) fileDialog.open()
+                                            if (index === FlowView.Stl) fileDialog.open()
                                             else if (root.shape !== index) {
                                                 root.shape = index
                                                 root.run()
@@ -464,7 +483,7 @@ ApplicationWindow {
                                 }
                             }
                             Label {
-                                visible: root.shape === 3
+                                visible: root.shape === FlowView.Stl
                                 text: root.fileName
                                 Layout.fillWidth: true
                                 elide: Text.ElideMiddle
@@ -479,13 +498,27 @@ ApplicationWindow {
                                     title: [qsTr("Diameter"), qsTr("Edge length"), "X",
                                             qsTr("Largest dimension")][root.shape]
                                     value: 500
+                                    onEdited: root.change()
                                 }
-                                Dimension { id: dimY; title: "Y"; value: 300; visible: root.shape === 2 }
-                                Dimension { id: dimZ; title: "Z"; value: 200; visible: root.shape === 2 }
+                                Dimension {
+                                    id: dimY
+                                    title: "Y"
+                                    value: 300
+                                    visible: root.shape === FlowView.Box
+                                    onEdited: root.change()
+                                }
+                                Dimension {
+                                    id: dimZ
+                                    title: "Z"
+                                    value: 200
+                                    visible: root.shape === FlowView.Box
+                                    onEdited: root.change()
+                                }
                             }
                             RowLayout {
                                 Layout.fillWidth: true
                                 Label {
+                                    id: areaLabel
                                     Layout.fillWidth: true
                                     text: qsTr("Reference area")
                                     color: "#afbed1"
@@ -494,6 +527,7 @@ ApplicationWindow {
                                 TextField {
                                     id: referenceArea
                                     objectName: "referenceArea"
+                                    Accessible.name: areaLabel.text
                                     property real value: 0
                                     readonly property string decimalPoint: root.locale.decimalPoint
                                     Layout.preferredWidth: 120
@@ -596,9 +630,11 @@ ApplicationWindow {
                                 wrapMode: Text.WordWrap
                                 text: {
                                     const n = root.resolutions[root.quality]
-                                    const label = refinement.checked ? qsTr("%1 cells per model length").arg(2*n)
-                                                                     : 8*n + " × " + 4*n + " × " + 4*n
-                                    const count = refinement.checked ? root.numbers.cells : 128*n*n*n
+                                    const length = view.tunnelLength * n
+                                    const width = view.tunnelWidth * n
+                                    const label = refinement.checked ? qsTr("%1 cells per model length").arg(2 * n)
+                                        : length + " × " + width + " × " + width
+                                    const count = refinement.checked ? root.numbers.cells : length * width * width
                                     if (count === undefined) return label
                                     return label + "   ·   " + qsTr("%1 nodes").arg(count.toLocaleString(root.locale, "f", 0))
                                 }
@@ -648,7 +684,7 @@ ApplicationWindow {
                     }
                 }
             }
-            Rectangle { Layout.fillHeight: true; width: 1; color: "#2b3849" }
+            Rectangle { Layout.fillHeight: true; implicitWidth: 1; color: "#2b3849" }
 
             ColumnLayout {
                 Layout.fillWidth: true
@@ -1084,7 +1120,7 @@ ApplicationWindow {
                                 id: estimate
                                 visible: parent.width >= 900
                                 text: qsTr("Estimate  ·  LBM D3Q19  ·  ρ = %1 kg/m³")
-                                    .arg((1.225).toLocaleString(root.locale, "f", 3))
+                                    .arg(view.airDensity.toLocaleString(root.locale, "f", 3))
                                 color: "#8fa4bf"
                                 font.pixelSize: 12
                             }
@@ -1240,6 +1276,7 @@ ApplicationWindow {
                     Repeater {
                         model: root.resolutions
                         Rectangle {
+                            id: gridCard
                             required property int modelData
                             readonly property bool cached: modelData === root.resolutions[root.quality]
                             readonly property bool current: modelData === view.studyResolution
@@ -1251,11 +1288,11 @@ ApplicationWindow {
                             border.color: current ? "#56dfcb" : "#304055"
                             Label {
                                 anchors.centerIn: parent
-                                color: parent.current ? "#77ebda" : "#c2d0e0"
-                                text: "N = " + parent.modelData + "   ·   " +
-                                    (parent.cached ? qsTr("Current result")
-                                     : parent.current ? (view.studyError ? qsTr("Error") : qsTr("Running %1%").arg(view.studyProgress))
-                                     : parent.modelData < view.studyResolution ? qsTr("Ready") : qsTr("Waiting"))
+                                color: gridCard.current ? "#77ebda" : "#c2d0e0"
+                                text: "N = " + gridCard.modelData + "   ·   " +
+                                    (gridCard.cached ? qsTr("Current result")
+                                    : gridCard.current ? (view.studyError ? qsTr("Error") : qsTr("Running %1%").arg(view.studyProgress))
+                                    : gridCard.modelData < view.studyResolution ? qsTr("Ready") : qsTr("Waiting"))
                             }
                         }
                     }

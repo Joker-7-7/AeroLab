@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
@@ -123,7 +125,8 @@ ColumnLayout {
     Note {
         color: "#e5eef7"
         text: qsTr("%2 of %3 runs meet the steady flow criteria and fall within ±%1% of the reference. Steady flow remains unconfirmed in %4.")
-            .arg(table.number(100 * tolerance, 0)).arg(matched).arg(completed).arg(completed - steady)
+            .arg(table.number(100 * table.tolerance, 0)).arg(table.matched)
+            .arg(table.completed).arg(table.completed - table.steady)
     }
     Note {
         text: qsTr("D is sphere diameter, N is cells per diameter. Measurements come from Roos and Willmarth (1971), table 1. Re = 100 uses the Schiller–Naumann correlation. The band is a project screening threshold.")

@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
@@ -148,13 +150,16 @@ ColumnLayout {
                     Repeater {
                         model: report.rows
                         Item {
+                            id: marker
                             required property int index
                             required property var modelData
                             readonly property point pos: plot.point(index)
                             x: pos.x
                             y: pos.y
                             Rectangle {
-                                width: 9; height: 9; radius: 5
+                                width: 9
+                                height: 9
+                                radius: 5
                                 anchors.centerIn: parent
                                 color: card.accent
                                 border.color: "#101c2a"
@@ -166,13 +171,13 @@ ColumnLayout {
                                 leftPadding: 3
                                 rightPadding: 3
                                 background: Rectangle { radius: 3; color: "#101c2a" }
-                                text: report.number(parent.modelData.loads[card.index].coefficient)
+                                text: report.number(marker.modelData.loads[card.index].coefficient)
                                 color: "#edf5ff"
                             }
                             Note {
                                 anchors.horizontalCenter: parent.horizontalCenter
-                                y: plot.height - parent.y + 9
-                                text: "N = " + parent.modelData.resolution
+                                y: plot.height - marker.y + 9
+                                text: "N = " + marker.modelData.resolution
                             }
                         }
                     }
@@ -198,7 +203,7 @@ ColumnLayout {
             required property int index
             Layout.fillWidth: true
             spacing: 7
-            Rectangle { Layout.fillWidth: true; height: 1; color: "#304055" }
+            Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: "#304055" }
             RowLayout {
                 Layout.fillWidth: true
                 Note {

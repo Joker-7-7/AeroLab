@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
@@ -31,6 +33,7 @@ ColumnLayout {
         id: key
         required property string field
         required property color tint
+        Accessible.name: key.text
         checkable: true
         checked: true
         enabled: !checked || chart.curves.length > 1

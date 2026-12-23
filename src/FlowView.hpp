@@ -1,17 +1,32 @@
 #pragma once
 
+#include "Flow.hpp"
 #include "GridStudy.hpp"
 #include "Scene.hpp"
 #include "Validation.hpp"
-#include <QQuickVTKItem.h>
 
+#include <QEvent>
+#include <QList>
+#include <QQuickItem>
+#include <QString>
 #include <QThreadPool>
 #include <QUrl>
+#include <QVariantList>
 #include <QVariantMap>
+
+#include <QQuickVTKItem.h>
+
+#include <functional>
+#include <optional>
+#include <stop_token>
+#include <vector>
 
 class FlowView : public QQuickVTKItem
 {
     Q_OBJECT
+    Q_PROPERTY(double airDensity READ airDensity CONSTANT)
+    Q_PROPERTY(int tunnelLength READ tunnelLength CONSTANT)
+    Q_PROPERTY(int tunnelWidth READ tunnelWidth CONSTANT)
     Q_PROPERTY(bool running READ running NOTIFY statusChanged)
     Q_PROPERTY(int progress READ progress NOTIFY statusChanged)
     Q_PROPERTY(QString error READ error NOTIFY statusChanged)
@@ -37,6 +52,15 @@ class FlowView : public QQuickVTKItem
     Q_PROPERTY(bool resultantVisible MEMBER resultantVisible_ NOTIFY displayChanged)
 
   public:
+    enum Shape
+    {
+        Sphere = static_cast<int>(flow::Shape::Sphere),
+        Cube = static_cast<int>(flow::Shape::Cube),
+        Box = static_cast<int>(flow::Shape::Box),
+        Stl = static_cast<int>(flow::Shape::Stl)
+    };
+    Q_ENUM(Shape)
+
     enum LineColor
     {
         Uniform,
@@ -59,6 +83,10 @@ class FlowView : public QQuickVTKItem
     explicit FlowView(QQuickItem* parent = nullptr);
     ~FlowView() override;
 
+    // Density in kg/m^3 and default tunnel dimensions in model lengths.
+    double airDensity() const noexcept { return flow::airDensity; }
+    int tunnelLength() const noexcept { return flow::TunnelSize{}.length; }
+    int tunnelWidth() const noexcept { return flow::TunnelSize{}.width; }
     bool running() const noexcept { return running_; }
     int progress() const noexcept { return progress_; }
     QString error() const { return error_; }
@@ -110,6 +138,8 @@ class FlowView : public QQuickVTKItem
     void present(Snapshot snapshot);
     void clearRun();
     void clearStudy();
+    // Apply on the GUI thread only if the originating job is still current.
+    // The update owns its inputs and emits the notifications for the values it changes.
     void post(std::stop_token stop, std::function<void()> update);
     void calculate(const flow::Settings& settings, std::stop_token stop);
 

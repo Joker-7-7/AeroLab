@@ -1,7 +1,9 @@
 #include "Validation.hpp"
 
+#include <cstddef>
 #include <exception>
 #include <iostream>
+#include <vector>
 
 int main()
 {
@@ -9,7 +11,7 @@ int main()
     {
         std::vector<flow::SphereComparison> results;
         const auto cases = flow::sphereCases();
-        for (size_t i = 0; i < cases.size(); ++i)
+        for (std::size_t i = 0; i < cases.size(); ++i)
         {
             std::cerr << "Sphere " << i + 1 << '/' << cases.size() << "  Re=" << cases[i].reynolds
                       << "  N=" << cases[i].resolution << "  " << cases[i].tunnel.length << "x"

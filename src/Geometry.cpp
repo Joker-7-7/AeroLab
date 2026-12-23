@@ -8,6 +8,7 @@
 #include <vtkCleanPolyData.h>
 #include <vtkCubeSource.h>
 #include <vtkDataArray.h>
+#include <vtkDataSet.h>
 #include <vtkErrorCode.h>
 #include <vtkFeatureEdges.h>
 #include <vtkGenericCell.h>
@@ -15,6 +16,7 @@
 #include <vtkImageStencilData.h>
 #include <vtkNew.h>
 #include <vtkPointData.h>
+#include <vtkPoints.h>
 #include <vtkPolyData.h>
 #include <vtkPolyDataEdgeConnectivityFilter.h>
 #include <vtkPolyDataNormals.h>
@@ -24,14 +26,21 @@
 #include <vtkSphereSource.h>
 #include <vtkStaticCellLocator.h>
 #include <vtkTriangleFilter.h>
+#include <vtkType.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <memory>
 #include <numbers>
 #include <stdexcept>
+#include <string>
+#include <vector>
 
 namespace flow
 {
@@ -175,16 +184,18 @@ std::shared_ptr<Surface> extractSurface(vtkPolyData* mesh, Frame frame)
     normals->Update();
     auto* data = normals->GetOutput();
     auto* vectors = data->GetPointData()->GetNormals();
-    if (!vectors || data->GetNumberOfPoints() > std::numeric_limits<int>::max())
+    const auto pointCount = data->GetNumberOfPoints();
+    if (!vectors || vectors->GetNumberOfComponents() != 3 || vectors->GetNumberOfTuples() != pointCount ||
+        pointCount > std::numeric_limits<int>::max())
     {
         throw std::runtime_error("SurfaceNormalsFailed");
     }
 
     auto surface = std::make_shared<Surface>();
     surface->frame = frame;
-    surface->vertices.reserve(data->GetNumberOfPoints());
-    surface->normals.reserve(data->GetNumberOfPoints());
-    for (vtkIdType i = 0; i < data->GetNumberOfPoints(); ++i)
+    surface->vertices.reserve(pointCount);
+    surface->normals.reserve(pointCount);
+    for (vtkIdType i = 0; i < pointCount; ++i)
     {
         double p[3], n[3];
         data->GetPoint(i, p);
@@ -200,7 +211,8 @@ std::shared_ptr<Surface> extractSurface(vtkPolyData* mesh, Frame frame)
     cells->InitTraversal();
     while (cells->GetNextCell(count, ids))
     {
-        if (count != 3)
+        if (count != 3 ||
+            !std::all_of(ids, ids + count, [pointCount](vtkIdType id) { return id >= 0 && id < pointCount; }))
         {
             throw std::runtime_error("NotTriangleMesh");
         }
@@ -339,13 +351,19 @@ std::vector<vtkBoundingBox> findWallCuts(Grid& d, vtkStaticCellLocator* locator)
     const double h = 1.0 / d.resolution;
     auto* mesh = locator->GetDataSet();
     auto* regions = mesh->GetCellData()->GetArray("RegionId");
-    if (!regions || regions->GetNumberOfTuples() != mesh->GetNumberOfCells())
+    if (!regions || regions->GetNumberOfComponents() != 1 ||
+        regions->GetNumberOfTuples() != mesh->GetNumberOfCells())
     {
         throw std::runtime_error("StlSurfaceUnreadable");
     }
     // Region ids are contiguous from zero. Only the first contact actually used by the
     // solver counts, even when the link crosses several shells.
-    std::vector<vtkBoundingBox> support(static_cast<size_t>(regions->GetRange()[1]) + 1);
+    const double lastRegion = regions->GetRange()[1];
+    if (!(lastRegion >= 0 && lastRegion < mesh->GetNumberOfCells()) || std::trunc(lastRegion) != lastRegion)
+    {
+        throw std::runtime_error("StlSurfaceUnreadable");
+    }
+    std::vector<vtkBoundingBox> support(static_cast<std::size_t>(lastRegion) + 1);
     vtkNew<vtkGenericCell> cell;
     vtkNew<vtkIdList> candidates;
     lattice::forEachWallLink(d, [&](int wall, int fluid, int q) {
@@ -392,8 +410,12 @@ std::vector<vtkBoundingBox> findWallCuts(Grid& d, vtkStaticCellLocator* locator)
             }
             first = 1;
         }
-        const auto shell = static_cast<size_t>(regions->GetTuple1(firstCell));
-        support[shell].AddPoint(b.x, b.y, b.z);
+        const double shell = regions->GetTuple1(firstCell);
+        if (!(shell >= 0 && shell <= lastRegion) || std::trunc(shell) != shell)
+        {
+            throw std::runtime_error("StlSurfaceUnreadable");
+        }
+        support[static_cast<std::size_t>(shell)].AddPoint(b.x, b.y, b.z);
         d.wallCuts.push_back({wall, q, first});
     });
     if (std::ranges::any_of(support, [](const auto& box) { return !box.IsValid(); }))
@@ -488,6 +510,17 @@ void voxelize(Grid& d, vtkPolyData* mesh, vtkStaticCellLocator* locator)
     }
 }
 
+// Grid::index and lattice offsets use signed int even when vector sizes are wider.
+std::size_t checkedNodeCount(const Grid& grid)
+{
+    if (grid.nx <= 0 || grid.ny <= 0 || grid.nz <= 0 ||
+        grid.nx > std::numeric_limits<int>::max() / grid.ny / grid.nz)
+    {
+        throw std::invalid_argument("InvalidDomain");
+    }
+    return static_cast<std::size_t>(grid.nx * grid.ny * grid.nz);
+}
+
 RefinedGrid refinement(const Grid& base, Vec3 extent, double tolerance)
 {
     const int n = base.resolution;
@@ -508,7 +541,7 @@ RefinedGrid refinement(const Grid& base, Vec3 extent, double tolerance)
     f.resolution = 2 * n;
     // Fine centres are +/- 1/4 of a parent spacing from their parent. Index zero is a ghost.
     f.origin = base.position({f.x0 - 0.75, f.y0 - 0.75, f.z0 - 0.75});
-    f.solid.resize(f.nx * f.ny * f.nz);
+    f.solid.resize(checkedNodeCount(f));
     return f;
 }
 
@@ -566,8 +599,8 @@ void checkWalls(const Grid& g, int margin, const RefinedGrid* block = nullptr)
 void Domain::validate() const
 {
     if (resolution < 6 || resolution > 24 || nx % resolution || ny % resolution || ny != nz ||
-        !TunnelSize{nx / resolution, ny / resolution}.valid() ||
-        solid.size() != static_cast<size_t>(nx * ny * nz) || !surface ||
+        !TunnelSize{nx / resolution, ny / resolution}.valid() || solid.size() != checkedNodeCount(*this) ||
+        !surface || !std::isfinite(origin.x) || !std::isfinite(origin.y) || !std::isfinite(origin.z) ||
         !(length >= 0.001 && length <= 100) || !(area > 0) || !std::isfinite(area))
     {
         throw std::invalid_argument("InvalidDomain");
@@ -579,7 +612,7 @@ void Domain::validate() const
             return count >= 12 && count % 2 == 0 && start >= 2 && start <= limit - 2 - (count - 2) / 2;
         };
         if (f.resolution != 2 * resolution || !fits(f.x0, f.nx, nx) || !fits(f.y0, f.ny, ny) ||
-            !fits(f.z0, f.nz, nz) || f.solid.size() != static_cast<size_t>(f.nx * f.ny * f.nz))
+            !fits(f.z0, f.nz, nz) || f.solid.size() != checkedNodeCount(f))
         {
             throw std::invalid_argument("InvalidDomain");
         }
@@ -642,7 +675,7 @@ Domain prepare(const Settings& s)
     d.origin = {1 - 0.5 * s.tunnel.length + h / 2, lateral, lateral};
     d.length = length;
     d.surface = extractSurface(mesh, frame);
-    d.solid.resize(d.nx * d.ny * d.nz);
+    d.solid.resize(checkedNodeCount(d));
     if (s.shape == Shape::Sphere)
     {
         d.area = std::numbers::pi * length * length / 4;

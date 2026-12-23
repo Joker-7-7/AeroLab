@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -90,6 +91,7 @@ struct Grid
     std::vector<std::uint8_t> solid;
     std::vector<WallCut> wallCuts; // ordered by (wall, direction), missing links use halfway reflection
 
+    // Also used for signed stencil offsets. Validate the final node before accessing a field.
     int index(int x, int y, int z) const { return (z * ny + y) * nx + x; }
     Vec3 position(Vec3 node) const { return origin + node * (1.0 / resolution); }
 };
@@ -117,6 +119,7 @@ struct Domain : Grid
     std::optional<double> thinBoxCells; // shortest box dimension in wall cells when thinner than two cells
 
     std::size_t nodeCount() const { return solid.size() + (fine ? fine->solid.size() : 0); }
+    // Throws std::invalid_argument for inconsistent grid storage, placement or wall margins.
     void validate() const;
 };
 
@@ -200,7 +203,7 @@ struct Result
     std::optional<TimeConvergence> convergence;
 
     // Check for large step-to-step oscillations using only the averaging window.
-    bool dragOscillationWarning() const;
+    [[nodiscard]] bool dragOscillationWarning() const;
 
     // Requires at least two samples per half. Excludes startup and any unmatched middle sample.
     [[nodiscard]] std::optional<DragDrift> dragDrift() const;
@@ -210,7 +213,7 @@ struct Result
     [[nodiscard]] std::pair<double, double> pressureRange(const Domain& domain) const;
 
     // Applies to both grid nodes and interpolated gauge pressures on streamlines.
-    std::optional<double> pressureCoefficient(double gaugePressure) const
+    [[nodiscard]] std::optional<double> pressureCoefficient(double gaugePressure) const
     {
         if (dynamicPressure == 0)
         {

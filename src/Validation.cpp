@@ -1,11 +1,19 @@
 #include "Validation.hpp"
+#include "Flow.hpp"
 
 #include <cmath>
+#include <cstddef>
+#include <functional>
 #include <iomanip>
+#include <ios>
 #include <limits>
 #include <locale>
+#include <optional>
+#include <span>
 #include <sstream>
 #include <stdexcept>
+#include <stop_token>
+#include <string>
 
 namespace flow
 {
@@ -80,6 +88,7 @@ std::optional<SphereComparison> validateSphere(std::size_t caseIndex, std::stop_
 std::string validationCsv(std::span<const SphereComparison> results)
 {
     std::ostringstream csv;
+    csv.exceptions(std::ios::badbit | std::ios::failbit);
     csv.imbue(std::locale::classic());
     csv << std::setprecision(std::numeric_limits<double>::max_digits10);
     csv << "reference,Re,diameter_m,speed_m_s,cells_per_D,length_D,width_D,height_D,steps,time_s,time_U_D,"

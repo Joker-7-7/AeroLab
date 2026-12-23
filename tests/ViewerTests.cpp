@@ -1,26 +1,51 @@
+#include "Flow.hpp"
 #include "FlowView.hpp"
+#include "Scene.hpp"
 #include "StlFixture.hpp"
 
-#include <gtest/gtest.h>
+#include <QCoreApplication>
 #include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QIODevice>
+#include <QImage>
+#include <QList>
 #include <QLocale>
+#include <QMetaObject>
+#include <QObject>
 #include <QOpenGLContext>
 #include <QQmlApplicationEngine>
+#include <QQmlEngine>
+#include <QQmlError>
+#include <QQuickItem>
 #include <QQuickStyle>
 #include <QQuickWindow>
+#include <QRectF>
+#include <QSGRendererInterface>
 #include <QSettings>
 #include <QSignalSpy>
+#include <QString>
+#include <QStringList>
 #include <QSurfaceFormat>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QUrl>
+#include <QVariant>
+#include <QWindow>
+
+#include <QQuickVTKItem.h>
+#include <vtkActor.h>
 #include <vtkActorCollection.h>
 #include <vtkCamera.h>
 #include <vtkMatrix4x4.h>
-#include <vtkRendererCollection.h>
+#include <vtkNew.h>
 #include <vtkRenderWindow.h>
+#include <vtkRenderer.h>
+#include <vtkRendererCollection.h>
 
+#include <gtest/gtest.h>
+
+#include <array>
 #include <cmath>
 #include <iostream>
 #include <numbers>
@@ -29,9 +54,42 @@
 
 namespace
 {
+// The caller keeps warnings alive until the engine is destroyed.
+void collectWarnings(QQmlEngine& engine, QStringList& warnings)
+{
+    QObject::connect(&engine, &QQmlEngine::warnings, &engine, [&warnings](const QList<QQmlError>& errors) {
+        for (const auto& error : errors)
+        {
+            warnings << error.toString();
+        }
+    });
+}
+
+bool waitForFrame(QQuickWindow* window)
+{
+    // A minimized window can stop rendering between two test interactions.
+    if (window->visibility() == QWindow::Minimized)
+    {
+        window->showNormal();
+    }
+    if (!QTest::qWaitForWindowExposed(window, 5000))
+    {
+        return false;
+    }
+
+    // Observe submission on the GUI thread even if rendering finishes before we start waiting.
+    bool rendered = false;
+    QObject context;
+    QObject::connect(
+        window, &QQuickWindow::afterFrameEnd, &context, [&rendered] { rendered = true; },
+        Qt::QueuedConnection);
+    window->update();
+    return QTest::qWaitFor([&] { return rendered; }, 5000);
+}
+
 void saveScreenshot(QQuickWindow* window, const QString& file)
 {
-    QTest::qWait(150);
+    ASSERT_TRUE(waitForFrame(window));
     const auto image = window->grabWindow();
     ASSERT_FALSE(image.isNull());
     const QString folder = qEnvironmentVariable("AEROLAB_SCREENSHOTS");
@@ -125,7 +183,7 @@ void checkForceHistory(FlowView* view, const QUrl& file, int ratio)
 
 QImage modelImage(QQuickWindow* window, FlowView* view)
 {
-    QTest::qWait(150);
+    EXPECT_TRUE(waitForFrame(window));
     const auto image = window->grabWindow();
     // Exclude the toggles and legend. Only the arrows should change over the stationary body.
     const auto center = view->mapToScene(view->boundingRect().center()) * image.devicePixelRatio();
@@ -136,15 +194,7 @@ QImage modelImage(QQuickWindow* window, FlowView* view)
 
 void checkMotion(QQuickWindow* window, FlowView* view, bool expected)
 {
-    // QML deliberately pauses animation while the test window is minimized.
-    if (window->visibility() == QWindow::Minimized)
-    {
-        window->showNormal();
-    }
-    ASSERT_TRUE(QTest::qWaitForWindowExposed(window, 5000));
-    QSignalSpy rendered(window, &QQuickWindow::frameSwapped);
-    window->update();
-    ASSERT_TRUE(rendered.wait(5000));
+    ASSERT_TRUE(waitForFrame(window));
 
     const auto frame = [=] {
         const auto image = window->grabWindow();
@@ -162,6 +212,7 @@ void checkMotion(QQuickWindow* window, FlowView* view, bool expected)
     ASSERT_FALSE(second.isNull());
     int matches = 0;
     const auto observed = [&] {
+        // Sample at an interval so a stationary frame can be distinguished from slow motion.
         QTest::qWait(150);
         first = second;
         second = frame();
@@ -274,9 +325,11 @@ TEST(Viewer, OpenGL)
 
 TEST(Viewer, Language)
 {
+    QStringList warnings;
     const QUrl mainQml(QStringLiteral("qrc:/qml/Main.qml"));
     {
         QQmlApplicationEngine engine;
+        collectWarnings(engine, warnings);
         engine.load(mainQml);
         ASSERT_FALSE(engine.rootObjects().isEmpty());
         auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().front());
@@ -468,21 +521,33 @@ TEST(Viewer, Language)
     }
 
     QQmlApplicationEngine reopened;
+    collectWarnings(reopened, warnings);
     reopened.load(mainQml);
     ASSERT_FALSE(reopened.rootObjects().isEmpty());
-    EXPECT_EQ(reopened.rootObjects().front()->property("modelName").toString(), "Sphere");
+    auto* window = qobject_cast<QQuickWindow*>(reopened.rootObjects().front());
+    ASSERT_NE(window, nullptr);
+    EXPECT_EQ(window->property("modelName").toString(), "Sphere");
+
+    // Committing the text normalizes the displayed dimension and starts a run in meters.
+    auto* view = window->findChild<FlowView*>("flowView");
+    auto* speed = findItem(window->contentItem(), "speed");
+    auto* diameter = findItem(window->contentItem(), "dimensionInput");
+    ASSERT_TRUE(view && speed && diameter);
+    EXPECT_EQ(diameter->property("text").toString(), "500");
+    ASSERT_TRUE(speed->setProperty("value", 0));
+    ASSERT_TRUE(diameter->setProperty("text", "000750"));
+    ASSERT_TRUE(QMetaObject::invokeMethod(diameter, "editingFinished"));
+    EXPECT_EQ(diameter->property("text").toString(), "750");
+    ASSERT_TRUE(QTest::qWaitFor([&] { return view->progress() == 100; }, 5000));
+    EXPECT_DOUBLE_EQ(view->result().value("area").toDouble(), std::numbers::pi * 0.375 * 0.375);
+    EXPECT_TRUE(warnings.empty()) << warnings.join("\n").toStdString();
 }
 
 TEST(Viewer, GridStudy)
 {
     QStringList warnings;
     QQmlApplicationEngine engine;
-    QObject::connect(&engine, &QQmlEngine::warnings, &engine, [&](const QList<QQmlError>& errors) {
-        for (const auto& error : errors)
-        {
-            warnings << error.toString();
-        }
-    });
+    collectWarnings(engine, warnings);
     engine.load(QUrl(QStringLiteral("qrc:/qml/Main.qml")));
     ASSERT_FALSE(engine.rootObjects().isEmpty()) << warnings.join("\n").toStdString();
     auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().front());
@@ -575,7 +640,7 @@ TEST(Viewer, GridStudy)
     EXPECT_TRUE(csv.atEnd());
     click(window, close);
     window->resize(1000, 680);
-    QTest::qWait(150);
+    ASSERT_TRUE(waitForFrame(window));
     click(window, item("language_en"));
     click(window, compare);
     EXPECT_FALSE(view->studying());
@@ -590,6 +655,10 @@ TEST(Viewer, GridStudy)
     EXPECT_EQ(view->studyError(), "InvalidSettings");
     EXPECT_TRUE(view->gridStudy().isEmpty());
     EXPECT_EQ(view->result(), original);
+    QSignalSpy statusChanges(view, &FlowView::statusChanged);
+    view->startGridStudy({10, 14});
+    EXPECT_EQ(view->studyError(), "InvalidSettings");
+    EXPECT_TRUE(statusChanges.isEmpty());
     view->startGridStudy({10, 14, 20});
     ASSERT_TRUE(view->studying());
     view->simulate(0, {}, 500, 300, 200, 0, 0, 0, 10);
@@ -606,12 +675,7 @@ TEST(Viewer, Validation)
 {
     QStringList warnings;
     QQmlApplicationEngine engine;
-    QObject::connect(&engine, &QQmlEngine::warnings, &engine, [&](const QList<QQmlError>& errors) {
-        for (const auto& error : errors)
-        {
-            warnings << error.toString();
-        }
-    });
+    collectWarnings(engine, warnings);
     engine.load(QUrl(QStringLiteral("qrc:/qml/Main.qml")));
     ASSERT_FALSE(engine.rootObjects().isEmpty()) << warnings.join("\n").toStdString();
     auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().front());
@@ -638,14 +702,17 @@ TEST(Viewer, Validation)
     EXPECT_EQ(completed(), 0);
     EXPECT_FALSE(save->isEnabled());
     EXPECT_FALSE(view->saveValidation(file));
+    QSignalSpy rowChanges(view, &FlowView::validationRowsChanged);
     click(window, run);
     ASSERT_TRUE(view->validating());
+    EXPECT_TRUE(rowChanges.isEmpty());
     ASSERT_TRUE(QTest::qWaitFor([&] { return completed() > 0 || !view->validating(); }, 120000));
     ASSERT_TRUE(view->validating()) << view->validationError().toStdString();
     EXPECT_FALSE(view->saveValidation(file));
     click(window, run);
     ASSERT_FALSE(view->validating());
     ASSERT_EQ(completed(), 1);
+    EXPECT_EQ(rowChanges.count(), 1);
     EXPECT_TRUE(save->isEnabled());
     const auto first = view->validationRows()[0].toMap();
     EXPECT_TRUE(first.value("measured").toBool());
@@ -672,19 +739,21 @@ TEST(Viewer, Validation)
     saveScreenshot(window, "validation");
     click(window, close);
     window->resize(1000, 680);
-    QTest::qWait(150);
+    ASSERT_TRUE(waitForFrame(window));
     click(window, item("language_en"));
     click(window, open);
     EXPECT_EQ(item("validationTitle")->property("text").toString(), "Model validation · Sphere drag");
     EXPECT_EQ(run->property("text").toString(), "Resume");
     click(window, run);
     ASSERT_TRUE(view->validating());
+    EXPECT_EQ(rowChanges.count(), 1);
     ASSERT_TRUE(QTest::qWaitFor([&] { return completed() > 1 || !view->validating(); }, 120000));
     ASSERT_TRUE(view->validating()) << view->validationError().toStdString();
     saveScreenshot(window, "validation-en");
     click(window, close);
     ASSERT_TRUE(QTest::qWaitFor([&] { return !view->validating(); }));
     EXPECT_EQ(completed(), 2);
+    EXPECT_EQ(rowChanges.count(), 2);
     EXPECT_EQ(view->validationRows()[0].toMap(), first);
     EXPECT_EQ(view->result(), original);
     EXPECT_EQ(view->forceSeries(), history);
@@ -702,12 +771,7 @@ TEST(Viewer, Window)
 {
     QStringList warnings;
     QQmlApplicationEngine engine;
-    QObject::connect(&engine, &QQmlEngine::warnings, &engine, [&](const QList<QQmlError>& errors) {
-        for (const auto& error : errors)
-        {
-            warnings << error.toString();
-        }
-    });
+    collectWarnings(engine, warnings);
     engine.load(QUrl(QStringLiteral("qrc:/qml/Main.qml")));
     ASSERT_FALSE(engine.rootObjects().isEmpty()) << warnings.join("\n").toStdString();
     auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().front());
@@ -950,7 +1014,7 @@ TEST(Viewer, Window)
     const auto file = QUrl::fromLocalFile(QFileInfo("examples/Nozzle.stl").absoluteFilePath());
     ASSERT_TRUE(QMetaObject::invokeMethod(window, "openStl", Q_ARG(QVariant, QVariant(file))));
     window->resize(1340, 850);
-    QTest::qWait(150);
+    ASSERT_TRUE(waitForFrame(window));
     auto* refinement = findItem(window->contentItem(), "refinementToggle");
     ASSERT_TRUE(refinement);
     EXPECT_FALSE(refinement->property("checked").toBool());
@@ -1028,11 +1092,16 @@ TEST(Viewer, Window)
     EXPECT_FALSE(view->error().isEmpty());
     EXPECT_TRUE(view->result().isEmpty());
     EXPECT_FALSE(totalRow->isVisible());
+    view->cancel();
+    EXPECT_TRUE(view->error().isEmpty());
+    statusChanges.clear();
+    view->cancel();
+    EXPECT_TRUE(statusChanges.isEmpty());
     EXPECT_TRUE(warnings.empty()) << warnings.join("\n").toStdString();
 
     // Exercise destruction with an active job.
     view->simulate(0, {}, 500, 300, 200, 12, 0, 0, 20);
-    QTest::qWait(45);
+    ASSERT_TRUE(QTest::qWaitFor([&] { return view->progress() > 0 && view->running(); }, 10000));
 }
 
 int main(int argc, char** argv)

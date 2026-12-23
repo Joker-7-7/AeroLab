@@ -3,10 +3,15 @@
 #include "Refinement.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
+#include <optional>
 #include <span>
 #include <stdexcept>
+#include <stop_token>
+#include <utility>
+#include <vector>
 
 #ifdef _OPENMP
 #include <omp.h>
@@ -270,7 +275,7 @@ struct Level
         // Interpolated bounce-back. Write reflected values into unused solid slots
         // before streaming, so each fluid site can pull all its populations unconditionally.
         Vec3 impulse;
-        for (size_t i = 0; i < links.size();)
+        for (std::size_t i = 0; i < links.size();)
         {
             // Round the combined rest correction once per node. Per-link float additions
             // make the result depend on visit order and break mirror symmetry.
@@ -288,6 +293,7 @@ struct Level
             current[fluid][0] = static_cast<float>(rest);
         }
 
+        // Each z slice owns its output rows and wall history. Any failed collision invalidates the step.
         int invalid = 0;
 #ifdef _OPENMP
         const int threads = std::min(8, omp_get_max_threads());
@@ -334,8 +340,8 @@ std::vector<Vec3> extractFields(const Domain& d, const Level& base, const std::o
 {
     std::vector<Vec3> u(d.nodeCount());
     const double pressureScale = airDensity * velocityUnit * velocityUnit / 3;
-    const auto extract = [&](const Level& level, size_t offset) {
-        for (size_t i = 0; i < level.current.size(); ++i)
+    const auto extract = [&](const Level& level, std::size_t offset) {
+        for (std::size_t i = 0; i < level.current.size(); ++i)
         {
             if (!level.d.solid[i])
             {
@@ -425,8 +431,8 @@ bool Result::dragOscillationWarning() const
     // The second difference cancels linear drift. Dividing by four gives the exact
     // amplitude of a step-to-step alternation, even with a sloping baseline.
     double sum = 0;
-    size_t count = 0;
-    for (size_t i = 1; i + 1 < forceHistory.size(); ++i)
+    std::size_t count = 0;
+    for (std::size_t i = 1; i + 1 < forceHistory.size(); ++i)
     {
         const auto& a = forceHistory[i - 1];
         const auto& b = forceHistory[i];
@@ -498,7 +504,7 @@ namespace
 // Visit each physical fluid volume once. Eight fine cells replace a covered parent.
 void forEachActiveFluid(const Domain& d, auto visit)
 {
-    const auto include = [&](const Grid& grid, size_t offset, int margin, const RefinedGrid* block) {
+    const auto include = [&](const Grid& grid, std::size_t offset, int margin, const RefinedGrid* block) {
         for (int z = margin; z < grid.nz - margin; ++z)
         {
             for (int y = margin; y < grid.ny - margin; ++y)
@@ -538,7 +544,7 @@ struct FieldMonitor
         }
         double sum = 0, volume = 0;
         const auto offset = d.solid.size();
-        forEachActiveFluid(d, [&](size_t i, double weight) {
+        forEachActiveFluid(d, [&](std::size_t i, double weight) {
             const auto m = moments(i < offset ? base.current[i] : fine->current[i - offset]);
             const std::array<float, 3> velocity{m.jx / m.rho, m.jy / m.rho, m.jz / m.rho};
             if (!first)
@@ -583,7 +589,7 @@ void compareLoads(TimeConvergence& check, std::span<const Vec3> impulses, double
     const auto count = impulses.size() / 3;
     Vec3 previousMean, previousDeviation;
     check.meanChange = check.deviationChange = check.peakDeviation = 0;
-    for (size_t i = 0; i < 3; ++i)
+    for (std::size_t i = 0; i < 3; ++i)
     {
         const auto window = impulses.subspan(i * count, count);
         Vec3 sum;
@@ -623,7 +629,7 @@ std::pair<double, double> Result::pressureRange(const Domain& d) const
 
     // The inlet corner is always fluid and outside the refinement block.
     double low = pressure.front(), high = low;
-    forEachActiveFluid(d, [&](size_t i, double) {
+    forEachActiveFluid(d, [&](std::size_t i, double) {
         low = std::min(low, pressure[i]);
         high = std::max(high, pressure[i]);
     });
@@ -808,7 +814,7 @@ Result solve(const Domain& d, double speed, std::stop_token stop, Progress repor
     Vec3 sum;
     double sumSquaredDrag = 0;
     result.forceHistory.reserve(impulses.size());
-    for (size_t i = 0; i < impulses.size(); ++i)
+    for (std::size_t i = 0; i < impulses.size(); ++i)
     {
         const auto force = impulses[i] * forceUnit;
         const bool inAverage = i >= impulses.size() - samples;

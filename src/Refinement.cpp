@@ -1,6 +1,9 @@
 #include "Refinement.hpp"
+#include "Flow.hpp"
+#include "Lattice.hpp"
 
 #include <algorithm>
+#include <span>
 
 #ifdef _OPENMP
 #include <omp.h>
@@ -51,6 +54,7 @@ Coupling::Coupling(const Grid& d, const RefinedGrid& f, float coarseTau, float f
 void Coupling::advanceGhosts(std::span<const Populations> coarse, std::span<Populations> halfStep,
                              std::span<Populations> fullStep) const
 {
+    // Each ghost appears once and owns its slot in both fine buffers.
 #ifdef _OPENMP
     const int threads = std::min(8, omp_get_max_threads());
 #pragma omp parallel for schedule(static) num_threads(threads)
@@ -78,6 +82,7 @@ void Coupling::advanceGhosts(std::span<const Populations> coarse, std::span<Popu
 
 void Coupling::restrictToCoarse(std::span<const Populations> fine, std::span<Populations> coarse) const
 {
+    // Each entry writes one distinct parent. All child samples are read-only.
 #ifdef _OPENMP
     const int threads = std::min(8, omp_get_max_threads());
 #pragma omp parallel for schedule(static) num_threads(threads)

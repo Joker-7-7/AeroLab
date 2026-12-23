@@ -2,6 +2,12 @@
 
 #include "Flow.hpp"
 
+#include <array>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <stop_token>
+
 namespace flow
 {
 // Columns are drag, lift and side force, in that order. Coefficients always use projected area.

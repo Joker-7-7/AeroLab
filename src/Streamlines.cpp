@@ -2,9 +2,13 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <numbers>
+#include <optional>
 #include <span>
 #include <stdexcept>
+#include <utility>
+#include <vector>
 
 namespace flow
 {
@@ -168,7 +172,7 @@ Lines trace(const Domain& d, const std::vector<Vec3>& velocity, double speed,
     {
         return {};
     }
-    const auto field = [&](const Grid& grid, size_t offset) {
+    const auto field = [&](const Grid& grid, std::size_t offset) {
         const auto count = grid.solid.size();
         const auto p =
             pressure.empty() ? std::span<const double>{} : std::span(pressure).subspan(offset, count);

@@ -2,7 +2,12 @@
 
 #include "Flow.hpp"
 
+#include <cstddef>
+#include <functional>
+#include <optional>
 #include <span>
+#include <stop_token>
+#include <string>
 
 namespace flow
 {
@@ -37,5 +42,6 @@ struct SphereComparison
 // The callback receives the current case's progress synchronously. Cancellation returns no row.
 [[nodiscard]] std::optional<SphereComparison> validateSphere(std::size_t caseIndex, std::stop_token stop = {},
                                                              const std::function<void(int)>& progress = {});
+// Locale-independent report. A stream failure throws instead of returning a partial CSV.
 [[nodiscard]] std::string validationCsv(std::span<const SphereComparison> results);
 } // namespace flow
