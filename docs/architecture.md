@@ -2,8 +2,8 @@
 
 The [CMake targets](../CMakeLists.txt) define the dependency boundaries.
 `AeroLab` links to `FlowUi`, which links to `FlowCore`. With
-`BUILD_GUI=OFF`, the core, `FlowValidation` and the core tests build without Qt. Geometry still
-requires VTK.
+`BUILD_GUI=OFF`, the core, `FlowValidation`, the optional `FlowStability`
+experiment and the core tests build without Qt. Geometry still requires VTK.
 
 | Owner | Responsibility |
 |---|---|
@@ -15,6 +15,7 @@ requires VTK.
 | [Comparison.cpp](../src/Comparison.cpp) | Check run settings, match sweep directions and calculate A/B differences |
 | [Validation.cpp](../src/Validation.cpp) | Define the sphere cases, run one case, compare drag and serialize completed results |
 | [Validate.cpp](../src/Validate.cpp) | Run the full series from the command line and write CSV to standard output |
+| [Stability.cpp](../tests/Stability.cpp) | Export [wave and tunnel diagnostics](validation.md#long-runs-at-high-reynolds-number) using the [same controls as FlowTests](../tests/StabilityFixture.hpp) |
 | [Refinement.cpp](../src/Refinement.cpp) | Transfer populations between the base and fine grids |
 | [Streamlines.cpp](../src/Streamlines.cpp) | Sample fields and trace streamlines |
 | [FlowView.cpp](../src/FlowView.cpp) | Adapt QML inputs, schedule and cancel work, publish results and export CSV files |

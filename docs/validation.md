@@ -4,13 +4,14 @@
 · [Reproduce the CSV](#reproduce-the-csv)
 · [Grid sensitivity](#grid-sensitivity)
 · [Local refinement](#local-refinement)
+· [Long runs](#long-runs-at-high-reynolds-number)
 
 ## Sphere drag at low Reynolds numbers
 
 The standard tunnel overpredicted the measured drag coefficient in all
 three cases. At Re = 101, widening the tunnel reduced the error from
-**18.88% to 11.29%** at the same resolution. Increasing the resolution in
-the wider tunnel reduced it further to **7.67%**. Only this last case met
+**18.55% to 10.99%** at the same resolution. Increasing the resolution in
+the wider tunnel reduced it further to **7.49%**. Only this last case met
 both the steady flow criteria and the project's ±10% screening band.
 The band is a diagnostic threshold, independent of experimental uncertainty.
 
@@ -28,16 +29,16 @@ inlet flow would travel. Positive errors indicate excess drag.
 
 | Re | N | Tunnel | tU/D | Reference Cd | Solver Cd | Error | Steady |
 |---:|---:|:---:|---:|---:|---:|---:|:---:|
-| 50.6 | 10 | 8 × 4 × 4 | 23.92 | 1.5800 | 1.8072 | +14.38% | No |
-| 101 | 10 | 8 × 4 × 4 | 23.92 | 1.0800 | 1.2840 | +18.88% | Yes |
-| 163 | 10 | 8 × 4 × 4 | 23.92 | 0.8790 | 1.0545 | +19.96% | Yes |
-| 100 | 10 | 8 × 4 × 4 | 6.00 | 1.0917 | 1.3096 | +19.96% | No |
-| 100 | 10 | 8 × 4 × 4 | 23.92 | 1.0917 | 1.2897 | +18.13% | Yes |
-| 100 | 14 | 8 × 4 × 4 | 23.96 | 1.0917 | 1.2414 | +13.71% | Yes |
-| 100 | 10 | 12 × 4 × 4 | 23.92 | 1.0917 | 1.2711 | +16.43% | Yes |
-| 100 | 10 | 8 × 8 × 8 | 23.92 | 1.0917 | 1.2073 | +10.58% | Yes |
-| 101 | 10 | 8 × 8 × 8 | 23.92 | 1.0800 | 1.2019 | +11.29% | Yes |
-| 101 | 14 | 8 × 8 × 8 | 23.96 | 1.0800 | 1.1628 | +7.67% | Yes |
+| 50.6 | 10 | 8 × 4 × 4 | 23.92 | 1.5800 | 1.8058 | +14.29% | No |
+| 101 | 10 | 8 × 4 × 4 | 23.92 | 1.0800 | 1.2803 | +18.55% | Yes |
+| 163 | 10 | 8 × 4 × 4 | 23.92 | 0.8790 | 1.0489 | +19.33% | Yes |
+| 100 | 10 | 8 × 4 × 4 | 6.00 | 1.0917 | 1.3057 | +19.60% | No |
+| 100 | 10 | 8 × 4 × 4 | 23.92 | 1.0917 | 1.2861 | +17.80% | Yes |
+| 100 | 14 | 8 × 4 × 4 | 23.96 | 1.0917 | 1.2392 | +13.50% | Yes |
+| 100 | 10 | 12 × 4 × 4 | 23.92 | 1.0917 | 1.2677 | +16.12% | Yes |
+| 100 | 10 | 8 × 8 × 8 | 23.92 | 1.0917 | 1.2042 | +10.30% | Yes |
+| 101 | 10 | 8 × 8 × 8 | 23.92 | 1.0800 | 1.1987 | +10.99% | Yes |
+| 101 | 14 | 8 × 8 × 8 | 23.96 | 1.0800 | 1.1609 | +7.49% | Yes |
 
 At Re = 50.6 the mass flow mismatch reached 1.10%. In the short Re = 100
 run, velocity changed by 1.48% and the mean force coefficient by 0.015.
@@ -69,11 +70,11 @@ has a largest dimension of 1 m and a projected area of 0.68143 m².
 
 | Preset | Uniform grid | Sphere drag | Sphere Cd | Nozzle drag |
 |---|---|---:|---:|---:|
-| Fast | 80 × 40 × 40 | 11.51 N | 0.665 | 66.68 N |
-| Medium | 112 × 56 × 56 | 10.10 N | 0.583 | 61.87 N |
-| Fine | 160 × 80 × 80 | 9.32 N | 0.538 | 59.17 N |
+| Fast | 80 × 40 × 40 | 11.17 N | 0.645 | 64.88 N |
+| Medium | 112 × 56 × 56 | 9.69 N | 0.559 | 59.79 N |
+| Fine | 160 × 80 × 80 | 8.97 N | 0.518 | 56.50 N |
 
-Sphere drag changes by 19.1% from Fast to Fine and 7.8% from Medium to
+Sphere drag changes by 19.7% from Fast to Fine and 7.4% from Medium to
 Fine. These differences measure sensitivity to resolution. They provide
 no estimate of the error against experiment.
 
@@ -90,20 +91,28 @@ over the averaging window.
 
 | Preset | Cells per L near wall | Stored nodes | Sphere Cd | Nozzle Cd | Sphere σ | Nozzle σ |
 |---|---:|---:|---:|---:|---:|---:|
-| Fast | 10 | 128,000 | 0.665 | 1.109 | 0.064 N | 0.663 N |
-| Fast with local refinement | 20 | 255,008 | 0.541 | 0.952 | 0.091 N | 1.712 N |
-| Fine | 20 | 1,024,000 | 0.538 | 0.984 | 0.104 N | 1.767 N |
-| Medium with local refinement | 28 | 687,632 | 0.507 | 0.954 | 0.165 N | 4.882 N |
-| Fine with local refinement | 40 | 1,978,808 | 0.512 | 0.819 | 0.132 N | 4.399 N |
+| Fast | 10 | 128,000 | 0.645 | 1.079 | 0.116 N | 0.328 N |
+| Fast with local refinement | 20 | 255,008 | 0.522 | 0.944 | 0.062 N | 2.090 N |
+| Fine | 20 | 1,024,000 | 0.518 | 0.940 | 0.069 N | 2.095 N |
 
 Refined Fast and uniform Fine have the same wall spacing. Their drag
-coefficients differ by 0.6% for the sphere and 3.3% for the nozzle.
-Sphere drag varies non-monotonically with refinement. Nozzle drag drops
-14.2% from refined Medium to refined Fine. Check more than one resolution
-when comparing small differences in force.
+coefficients differ by 0.7% for the sphere and 0.5% for the nozzle,
+relative to uniform Fine using unrounded values. None of these fixed-duration
+runs met all the steady criteria. Both nozzle runs at 20 cells per L
+triggered the drag drift warning.
 
 <details>
 <summary>Historical solver comparisons and alternating drag</summary>
+
+Before the collision and outlet changes, `9c5231e` gave the following
+results with local refinement. Sphere drag varied non-monotonically
+and nozzle drag fell 14.2% from refined Medium to refined Fine.
+
+| Refined preset | Cells per L near wall | Stored nodes | Sphere Cd | Nozzle Cd | Sphere σ | Nozzle σ |
+|---|---:|---:|---:|---:|---:|---:|
+| Fast | 20 | 255,008 | 0.541 | 0.952 | 0.091 N | 1.712 N |
+| Medium | 28 | 687,632 | 0.507 | 0.954 | 0.165 N | 4.882 N |
+| Fine | 40 | 1,978,808 | 0.512 | 0.819 | 0.132 N | 4.399 N |
 
 The earlier sphere baseline used halfway reflection and voxel area.
 Fast, Medium and Fine gave 16.93, 14.48 and 12.23 N of drag
@@ -113,8 +122,8 @@ stabilization and analytic projected area together.
 
 For a separate 15 mm sphere at 0.1 m/s (Re = 100),
 `Solver.LaminarSphereDragImprovesOverHalfwayReflection` compares wall
-treatments on Fast with the same analytic area. Cd falls from 1.533
-to 1.310 with interpolation. The correlation gives 1.092.
+treatments on Fast with the same analytic area. Cd falls from 1.529
+to 1.306 with interpolation. The correlation gives 1.092.
 
 For a 1 × 0.5 × 0.4 m box at 12 m/s and zero angles on refined Fast,
 `6b94df7` gave mean drag of 34.683 N on odd substeps and −3.347 N on even
@@ -133,3 +142,135 @@ and even means differ by 0.014 N, yet the two halves of the averaging
 window differ by 15.4% of the overall mean.
 
 </details>
+
+## Long runs at high Reynolds number
+
+Two separate effects appeared at Re = 400,000. In `9c5231e` a short
+transverse wave grew even in a periodic domain. After correcting the
+collision, a refined tunnel still showed a two-step oscillation between
+the fine block and the outlet. The current [solver](../src/Solver.cpp)
+uses [mixed third-order terms](numerical-model.md#collision) on both grids
+and averages the outlet populations over two steps on the base grid.
+The [time convergence thresholds](numerical-model.md#time-convergence)
+are unchanged.
+
+### Tunnel control
+
+These local Windows x64 Release runs used a 500 × 300 × 200 mm box at
+12 m/s, zero angles and Fast (10 base cells per L, Re = 400,000).
+The empty tunnel kept the same length scale and outer boundaries with
+all solid nodes and wall links removed. Each run used `StopRule::AtLimit`
+to sample a prescribed duration even if earlier checks passed.
+
+At 4,349 base steps (tU/L = 23.92), the [RMS change between velocity
+snapshots](numerical-model.md#time-convergence) was as follows. The refined
+box used its own fine block. The refined empty tunnel retained the fine
+block of a 500 mm sphere. Percentages are relative to inlet speed.
+
+| Case | `9c5231e` | Collision change only | Current | Current steady |
+|---|---:|---:|---:|:---:|
+| Uniform, empty | 8.200% | 0.000092% | 0.000095% | Yes |
+| Uniform, box | 10.018% | 0.0214% | 0.0214% | Yes |
+| Refined, empty | 9.110% | 1.429% | 0.000092% | Yes |
+| Refined, box | 10.333% | 0.810% | 0.182% | No |
+
+The original uniform empty tunnel passed at 1,091 and 2,177 steps.
+Automatic stopping would have missed the late growth. In the current
+refined box run, force statistics passed while velocity change exceeded
+the 0.1% limit. Box Cd changed from 1.164 to 1.150 on uniform Fast and
+from 0.971 to 0.872 on refined Fast. These differences do not establish
+which drag estimate is closer to experiment.
+
+### Automatic stopping
+
+The [Auto ×4 setting](user-guide.md#time-convergence) stops at the
+first passing checkpoint. With the same Fast settings and a 500 mm sphere
+or the box above, all four cases had stable force statistics by the end.
+Only the two uniform runs passed the 0.1% velocity criterion. These
+measurements used four OpenMP threads and a limit of 4,349 base steps.
+
+| Model | Grid | Steps | RMS change | Cd | Steady |
+|---|---|---:|---:|---:|:---:|
+| Sphere | Uniform | 3,987 | 0.085% | 0.611 | Yes |
+| Box | Uniform | 3,082 | 0.090% | 1.154 | Yes |
+| Sphere | Refined | 4,349 | 1.049% | 0.488 | No |
+| Box | Refined | 4,349 | 0.182% | 0.872 | No |
+
+### Cost per fixed run
+
+These are local medians of four runs after one warmup per solver and grid,
+alternating execution order. The box, speed and angles match the tunnel
+control. Each run covered 1,091 base steps. Timing covers `solve` only,
+on a Ryzen 7 8845HS with eight OpenMP threads, MSVC 19.44 Release, Windows x64.
+
+| Fast grid | `9c5231e` | Current | Change | Previous Cd | Current Cd |
+|---|---:|---:|---:|---:|---:|
+| Uniform | 1.53 s | 1.73 s | +13% | 1.229 | 1.216 |
+| Local refinement | 3.66 s | 4.22 s | +16% | 0.879 | 0.859 |
+
+Neither fixed run reached steady flow with either solver. Both the
+per-step cost and the number of steps can change in automatic mode.
+
+### Periodic wave
+
+[FlowStability](../tests/Stability.cpp) and the regression test share an
+[8 × 2 periodic tile](../tests/StabilityFixture.hpp) invariant along Z.
+All 19 populations stream. The tile calls `lattice::collide` without
+acceleration or wall history. At unit density the initial lattice velocity
+is `(u, 10⁻⁵ cos(kx x + ky y), 0)`. The gain is the ratio of transverse
+momentum Fourier amplitudes at steps 544 and 32. The first 32 steps allow
+the initial stress transient to decay.
+
+| Lattice u | Stored τ | kx/π | ky/π | Gain in `9c5231e` | Current gain |
+|---:|---:|---:|---:|---:|---:|
+| 0.055 | 0.500004113 | 0.75 | 1 | 15.085 | 0.0035 |
+| 0.055 | 0.500004113 | 0.75 | 0 | 15.085 | 0.0035 |
+| 0.055 | 0.500004113 | 0.25 | 1 | 1.051 | 0.988 |
+| 0 | 0.500004113 | 0.75 | 1 | 0.960 | 0.960 |
+| 0.055 | 0.500412524 | 0.75 | 1 | 8.688 | 0.020 |
+| 0.055 | 0.504124999 | 0.75 | 1 | 0.053 | 0.0034 |
+| 0.0275 | 0.500002086 | 0.75 | 1 | 1.993 | 0.270 |
+
+The smallest final amplitudes are around 10⁻⁸ in single precision.
+Use these rows to detect growth. Their exact damping ratios depend on
+roundoff.
+
+For the original second-order reconstruction in `9c5231e`, ky = 0 or π
+makes transverse momentum `j_y` and the second moment `Σ c_x c_y f` a
+closed pair. With `b = 1 − 1/τ` and `k = kx`, one linearized step on these
+post-collision moments has the following matrix product. The Smagorinsky
+correction to stress is second order in the perturbation at equilibrium.
+
+```text
+             [    1       0 ] [ (2 + cos k)/3   −i sin k ]
+cos(ky) ×    [ (1−b)u     b ] [ −i sin k / 3      cos k  ]
+```
+
+For the first baseline row the largest eigenvalue magnitude is 1.005318, predicting
+a gain of 15.115. Changing ky from 0 to π reverses the sign each step
+without changing the gain. This explains how the alternating pattern can
+grow in the bulk. [Wissocq et al., section 5.1](https://arxiv.org/pdf/2006.07353)
+report related shear-wave amplification for projected regularization on
+two-dimensional lattices. The figures above come from AeroLab.
+
+For the current collision, a linear scan at the first row's u and τ
+found no spectral radius above `1 + 10⁻⁷` at the 139,425 wave vectors
+`k/π = (a,b,c)/64` with integer components from 0 to 64 and c ≤ b.
+The same check found weak growth at higher speeds. For example, with
+lattice velocity (0.06, 0.06, 0.06) and `k/π = (3,3,3)/32` the radius
+was 1.00000444. These samples cover uniform flow in a periodic domain.
+They cannot establish stability in an arbitrary wake.
+
+### Reproduce the experiments
+
+The desktop application already uses the updated solver. To reproduce
+the controls, [configure the build](../README.md#building-and-testing)
+and build the optional diagnostics target. Each invocation writes CSV.
+Exit code 0 means the experiment completed regardless of the measured gain.
+
+```powershell
+cmake --build build --config Release --target FlowStability
+& .\build\Release\FlowStability.exe > .\build\waves.csv
+& .\build\Release\FlowStability.exe --tunnel > .\build\tunnels.csv
+& .\build\Release\FlowStability.exe --refined > .\build\refined.csv
+```

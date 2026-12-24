@@ -119,8 +119,8 @@ Moments moments(const Populations& f)
             yz - ymz};
 }
 
-// Reconstruct the Hermite expansion through second order. The tensor in m
-// excludes the isotropic pressure rho/3. Higher non-equilibrium modes are discarded.
+// The equilibrium and the second-order part of a collision share this reconstruction.
+// The tensor in m excludes the isotropic pressure rho/3.
 Populations reconstruct(const Moments& m)
 {
     const float base = m.rho - 1.5f * (m.xx + m.yy + m.zz);
@@ -142,6 +142,31 @@ Populations reconstruct(const Moments& m)
     pair(15, m.jy + m.jz, m.yy + m.zz + 2 * m.yz, diagonal);
     pair(17, m.jy - m.jz, m.yy + m.zz - 2 * m.yz, diagonal);
     return out;
+}
+
+// Project the mixed third-order Hermite coefficients from the relaxed stress.
+// On D3Q19, H_iij = (c_i² - 1/3)c_j and H_kkj both contribute to the same links.
+void addThirdOrder(Populations& f, float ux, float uy, float uz, const lattice::WallStress& s)
+{
+    const float xxy = 2 * ux * s.xy + uy * s.xx, xxz = 2 * ux * s.xz + uz * s.xx;
+    const float yyx = 2 * uy * s.xy + ux * s.yy, yyz = 2 * uy * s.yz + uz * s.yy;
+    const float zzx = 2 * uz * s.xz + ux * s.zz, zzy = 2 * uz * s.yz + uy * s.zz;
+
+    // Opposite increments preserve even moments. The axial terms cancel the diagonal momentum.
+    const auto odd = [&](int q, float value) {
+        f[q] += value;
+        f[q + 1] -= value;
+    };
+    odd(1, -0.25f * (yyx + zzx));
+    odd(3, -0.25f * (xxy + zzy));
+    odd(5, -0.25f * (xxz + yyz));
+    const auto plane = [&](int q, float a, float b) {
+        odd(q, 0.25f * (a + b));
+        odd(q + 2, 0.25f * (a - b));
+    };
+    plane(7, yyx - 0.5f * zzx, xxy - 0.5f * zzy);
+    plane(11, zzx - 0.5f * yyx, xxz - 0.5f * yyz);
+    plane(15, zzy - 0.5f * xxy, yyz - 0.5f * xxz);
 }
 } // namespace
 
@@ -193,6 +218,7 @@ bool lattice::collide(const Populations& in, Populations& out, float tau, float 
     m.yz = yz + stress.yz;
     m.jx += m.rho * acceleration;
     out = reconstruct(m);
+    addThirdOrder(out, m.jx * inv, m.jy * inv, m.jz * inv, stress);
     return true;
 }
 
@@ -321,7 +347,16 @@ struct Level
                 }
                 if (outer)
                 {
-                    next[start + d.nx - 1] = next[start + d.nx - 2];
+                    // A same-step copy reflects a two-step oscillation back towards the fine block.
+                    // Average successive interior states to cancel it while preserving steady outflow.
+                    // During spin-up use the accelerated state so a uniform flow follows the inlet.
+                    const int outlet = start + d.nx - 1;
+                    const auto& now = next[outlet - 1];
+                    const auto& before = acceleration == 0 ? current[outlet - 1] : now;
+                    for (int q = 0; q < 19; ++q)
+                    {
+                        next[outlet][q] = 0.5f * (now[q] + before[q]);
+                    }
                 }
             }
         }

@@ -47,9 +47,9 @@ Click the selected color mode again for a single color.
 
 ![Pressure builds in front of the sphere and falls in its wake](../examples/SpherePressure.png)
 
-*At 12 m/s, pressure around the 500 mm sphere ranges from −81.48 to
-+103.50 Pa on the uniform Fast grid. The red arrow shows 11.51 N of
-mean drag (Cd = 0.665).*
+*This earlier build shows a 500 mm sphere at 12 m/s on uniform Fast.
+The red arrow shows 11.51 N of mean drag. See the [current reference
+runs](validation.md#grid-sensitivity) for updated loads.*
 
 **Forces** shows drag in red, lift in green and side force in blue.
 **Total** shows their vector sum in yellow. All arrows share one scale and
@@ -73,7 +73,7 @@ refinement. Open **Force history** when the run finishes.
 
 ![The box has an early drag peak before the shaded averaging window](../examples/BoxForceHistory.png)
 
-*The startup peak falls outside the average. Over the shaded interval,
+*The startup peak falls outside the average. In this earlier build,
 mean drag is 11.03 N, lift is 2.56 N and side force is 1.97 N.*
 
 Select **Averaging window** to zoom into the shaded part of **Full run**.

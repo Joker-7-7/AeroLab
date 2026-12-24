@@ -4,6 +4,7 @@
 #include "GridStudy.hpp"
 #include "Lattice.hpp"
 #include "Refinement.hpp"
+#include "StabilityFixture.hpp"
 #include "StlFixture.hpp"
 #include "Validation.hpp"
 
@@ -799,6 +800,65 @@ TEST(Solver, WallStressRetainsMassMomentumAndSteadyResponse)
     }
 }
 
+TEST(Solver, CollisionProjectsMixedMomentsAfterWallFiltering)
+{
+    // Use all three velocity components at non-unit density and excite all six stresses.
+    constexpr double rho = 1.0625;
+    constexpr float acceleration = 0.002f;
+    constexpr std::array u{0.04, -0.03, 0.02};
+    const auto weight = [](int q) { return 1.0 / (q == 0 ? 3 : q <= 6 ? 18 : 36); };
+    lattice::Populations in, out;
+    for (int q = 0; q < 19; ++q)
+    {
+        const auto c = lattice::directions[q];
+        in[q] = static_cast<float>(weight(q) * rho * (1 + 3 * (c.x * u[0] + c.y * u[1] + c.z * u[2])));
+    }
+    lattice::WallStress s{0.003f, -0.002f, 0.001f, 0.004f, -0.005f, 0.006f};
+    ASSERT_TRUE(lattice::collide(in, out, 0.51f, acceleration, &s));
+    const auto scaled = lattice::rescale(out, 0.5f);
+
+    // Evaluate the Hermite expansion directly, independent of the opposite-pair implementation.
+    const double stress[3][3] = {{s.xx, s.xy, s.xz}, {s.xy, s.yy, s.yz}, {s.xz, s.yz, s.zz}};
+    const std::array v{u[0] + acceleration, u[1], u[2]};
+    for (int q = 0; q < 19; ++q)
+    {
+        SCOPED_TRACE(q);
+        const auto [x, y, z] = lattice::directions[q];
+        const std::array c{x, y, z};
+        double equilibrium = 1, correction = 0;
+        for (int i = 0; i < 3; ++i)
+        {
+            equilibrium += 3 * c[i] * v[i];
+            for (int j = 0; j < 3; ++j)
+            {
+                const double h2 = c[i] * c[j] - (i == j ? 1.0 / 3 : 0);
+                equilibrium += 4.5 * h2 * v[i] * v[j];
+                correction += 4.5 * h2 * stress[i][j];
+                if (i != j)
+                {
+                    const double h3 = (c[i] * c[i] - 1.0 / 3) * c[j];
+                    correction += 13.5 * h3 * (2 * v[i] * stress[i][j] + v[j] * stress[i][i]);
+                }
+            }
+        }
+        EXPECT_NEAR(out[q], weight(q) * (rho * equilibrium + correction), 1e-7);
+        EXPECT_NEAR(scaled[q], weight(q) * (rho * equilibrium + 0.5 * correction), 1e-7);
+    }
+}
+
+TEST(Solver, PeriodicShearWaveDoesNotGrowAtHighReynoldsNumber)
+{
+    // Fast at Re = 400,000. Neither sign pattern in Y should amplify a small transverse wave.
+    constexpr double u = 0.055;
+    constexpr float tau = static_cast<float>(0.5 + 3 * u * 10 / 400000);
+    for (bool alternate : {false, true})
+    {
+        SCOPED_TRACE(alternate);
+        const auto wave = fixtures::measureWave(u, tau, 3, alternate);
+        EXPECT_LT(wave.gain, 1);
+    }
+}
+
 TEST(Solver, WallInterpolationConservesMassAndTransfersMomentum)
 {
     Domain d;
@@ -1296,6 +1356,31 @@ TEST(Solver, UniformFlowHasNoDragOrVorticity)
     const auto lines = trace(d, result.velocity, 10);
     ASSERT_FALSE(lines.empty());
     EXPECT_NEAR(lines.front().back().vorticity, 0, 0.001);
+}
+
+TEST(Solver, EmptyTunnelStaysSteadyBeyondTheFirstCheckpoint)
+{
+    Settings s;
+    s.resolution = 6;
+    for (bool refine : {false, true})
+    {
+        SCOPED_TRACE(refine);
+        s.refine = refine;
+        auto d = prepare(s);
+        fixtures::removeBody(d);
+
+        // Early stopping would miss late growth between the fine block and the outlet.
+        const auto r = solve(d, s.speed, {}, {}, 18, StopRule::AtLimit);
+        ASSERT_TRUE(r.convergence);
+        EXPECT_EQ(r.steps, r.convergence->stepLimit);
+        EXPECT_TRUE(r.convergence->steady());
+        // Bound absolute errors too. A stationary but distorted free stream can pass the time checks.
+        for (const auto& v : r.velocity)
+        {
+            const auto error = v - Vec3{s.speed, 0, 0};
+            ASSERT_LT(error.dot(error), 0.005 * 0.005);
+        }
+    }
 }
 
 TEST(Solver, DragOscillationWarningSeparatesAlternationFromDrift)

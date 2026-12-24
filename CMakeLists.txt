@@ -38,6 +38,10 @@ endif()
 add_executable(FlowValidation src/Validate.cpp)
 target_link_libraries(FlowValidation PRIVATE FlowCore)
 
+# Optional CSV diagnostics. FlowTests covers the stability regressions in the default build.
+add_executable(FlowStability EXCLUDE_FROM_ALL tests/Stability.cpp)
+target_link_libraries(FlowStability PRIVATE FlowCore)
+
 if(BUILD_GUI)
     add_library(FlowUi STATIC src/FlowView.hpp src/FlowView.cpp src/Scene.hpp src/Scene.cpp)
     set_target_properties(FlowUi PROPERTIES AUTOMOC ON)

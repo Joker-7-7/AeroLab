@@ -7,10 +7,8 @@ for measured errors and grid sensitivity.
 
 ## Equations and boundary conditions
 
-The D3Q19 lattice has 19 particle velocities per node. The solver
-reconstructs populations from moments up to second order using
-[Latt and Chopard’s regularization](https://arxiv.org/abs/physics/0506157)
-and a [local Smagorinsky model](https://www.openlb.net/DoxyGen/html/d7/dcf/collisionLES_8h_source.html)
+The D3Q19 lattice has 19 particle velocities per node. The solver uses
+a second-order equilibrium and a [local Smagorinsky model](https://www.openlb.net/DoxyGen/html/d7/dcf/collisionLES_8h_source.html)
 with a constant of 0.16. The underlying kinetic equation has a relaxation term.
 
 ```text
@@ -24,8 +22,36 @@ speed and L is the largest model dimension.
 
 The grid aligns with the flow. In the standard 8L × 4L × 4L tunnel the body
 center lies 3L downstream of the inlet. The inlet and lateral faces use
-equilibrium distributions. The outlet copies the adjacent layer. In every
-mode, inlet speed ramps up over the first sixth of the fixed duration.
+equilibrium distributions. Inlet speed ramps up over the first sixth of
+the fixed duration. During acceleration the outlet copies the newly
+accelerated interior layer so that a uniform flow follows the ramp.
+At constant inlet speed each outlet population is the average of the
+two latest values one cell upstream. This cancels a signal that reverses
+sign every step and preserves constant outflow. It also delays transients
+at the outlet by half a base step, including the outlet flux measurement.
+
+### Collision
+
+Both grids use the same [collision step](../src/Solver.cpp). It extends
+[second-order regularization](https://arxiv.org/abs/physics/0506157)
+with mixed third-order terms derived from the relaxed non-equilibrium
+stress S, after any wall filtering. With lattice velocity u including the
+current acceleration and D3Q19 weights w, the added population is
+
+```text
+A_iij = 2 u_i S_ij + u_j S_ii                     (i ≠ j, no sum)
+Δf_q  = (27/2) w_q Σ_{i≠j} (c_qi² − 1/3) c_qj A_iij
+```
+
+The factor 27/2 includes three permutations of each mixed index.
+The pure cubic and three-distinct-index Hermite polynomials vanish on
+D3Q19. For distinct i, j and k, projecting onto the iij moment gives
+`A_iij − A_kkj/2`. Treating the two coefficients as independent raw moments
+changes the response to oblique waves. Opposite increments preserve even
+moments, and the axial and diagonal contributions cancel in momentum.
+At equilibrium S is zero. Grid transfer scales the entire deviation from
+the same second-order equilibrium, including this correction.
+See the [periodic and tunnel controls](validation.md#long-runs-at-high-reynolds-number).
 
 ### Wall treatment
 
@@ -314,6 +340,8 @@ These cases run in [FlowTests](../tests/FlowTests.cpp).
 | Grid series | Reuse one run, preserve the grid mode, cancel and detect an edited STL | `GridStudy.ReusesCompletedRunAndPreservesGridModeAndDuration`, `GridStudy.RejectsInvalidInputAndDiscardsCancelledSeries`, `GridStudy.RejectsChangedStlBetweenResolutions` |
 | Automatic extension | Stop at a synchronized checkpoint or cancel without publishing partial fields | `Solver.LaminarSphereStopsBetweenTheNominalRunAndTheStepLimit`, `Solver.CanCancelDuringAnExtension` |
 | Wall reflection | Mass balance and transferred momentum | `Solver.WallInterpolationConservesMassAndTransfersMomentum` |
+| Collision | Check the Hermite expansion, stress scaling across grids and damping of a short wave | `Solver.CollisionProjectsMixedMomentsAfterWallFiltering`, `Solver.PeriodicShearWaveDoesNotGrowAtHighReynoldsNumber` |
+| Outlet | Preserve uniform flow past the first steady checkpoint on both grids | `Solver.EmptyTunnelStaysSteadyBeyondTheFirstCheckpoint` |
 | Accumulation order | Mirroring the flow reverses only the corresponding transverse force | `Solver.MirroredFlowReversesOnlyTheCorrespondingTransverseForce` |
 | Grid coupling | Linear density transfer at both fine substeps | `Refinement.TransfersLinearDensityAcrossAllFacesAndHalfSteps` |
 | Force sampling | History reproduces reported means | `Solver.ForceHistoryCoversStartupAndReproducesReportedLoads` |

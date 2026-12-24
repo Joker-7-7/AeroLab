@@ -29,9 +29,10 @@ between **English** and **Русский** in the top bar.
 3. Switch from **Fast** to **Medium**, then **Fine**. Wait for each run
    to finish. Keep both angles at zero and **Local refinement ×2** off.
 
-The same sphere gave **11.51 N** of drag on Fast, **10.10 N** on Medium and
-**9.32 N** on Fine in the [reference runs](docs/validation.md#grid-sensitivity).
-Changing only the grid reduced the estimate by 19%. When comparing two shapes,
+With the current source, the sphere gave **11.17 N** of drag on Fast,
+**9.69 N** on Medium and **8.97 N** on Fine in the
+[reference runs](docs/validation.md#grid-sensitivity).
+Changing only the grid reduced the estimate by 20%. When comparing two shapes,
 check whether the difference holds on a finer grid.
 
 ## Screenshots
@@ -51,9 +52,16 @@ Captured on `main`.*
 
 Use AeroLab for visual exploration and preliminary comparisons. In three
 low-Reynolds-number sphere tests, the standard tunnel overpredicted measured
-drag coefficients by **14–20%**. Accuracy for other shapes and higher
+drag coefficients by **14–19%**. Accuracy for other shapes and higher
 Reynolds numbers remains unverified. See the [validation results](docs/validation.md)
 and [numerical model](docs/numerical-model.md).
+
+The current desktop build includes the updated collision and outlet
+treatment. In [long runs on Fast](docs/validation.md#long-runs-at-high-reynolds-number)
+at Re = 400,000, the empty tunnel stayed steady on both grid modes.
+With **Auto ×4**, the default sphere and box passed the steady checks on
+uniform Fast. With local refinement, both reached the step limit while
+the velocity field was still changing.
 
 To automate the comparison, use **Compare grids** in a
 [development build](https://github.com/Joker-7-7/AeroLab/actions/workflows/ci.yml).
@@ -97,6 +105,8 @@ cmake --install build --config Release --prefix "$PWD/build/AeroLab"
   if GoogleTest is installed for your build configuration.
 - Set `-DBUILD_GUI=OFF` to build the solver and `FlowValidation` without Qt.
   VTK is still required. Use `-DBUILD_TESTING=OFF` to omit tests.
+- Build [`FlowStability`](docs/validation.md#reproduce-the-experiments)
+  separately only to export periodic wave and tunnel diagnostics as CSV.
 - The viewer requests OpenGL 4.6 Core on Windows and 4.1 Core on macOS.
   Check the active context with `ctest --test-dir build -C Release -R Viewer.OpenGL -V`.
 - GUI tests need a graphical session. Pass `-LE gui` to CTest to skip them.
