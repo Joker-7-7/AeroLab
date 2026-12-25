@@ -44,12 +44,12 @@ check whether the difference holds on a finer grid.
 
 <p align="center">
   <a href="examples/SpherePressure.png"><img src="examples/SpherePressure.png" width="32%" alt="Streamlines colored by pressure and a red drag arrow on a 500 mm sphere"></a>
-  <a href="examples/MantaForces.png"><img src="examples/MantaForces.png" width="32%" alt="Imported Manta STL with drag and lift vectors on the twin-duct wing"></a>
+  <a href="examples/MantaSlice.png"><img src="examples/MantaSlice.png" width="32%" alt="A horizontal flow slice shows two bands of slower air behind the Manta wing"></a>
   <a href="examples/BoxForceHistory.png"><img src="examples/BoxForceHistory.png" width="32%" alt="Drag, lift and side force over time with the averaging window shaded"></a>
 </p>
 
-*[Pressure around a sphere](docs/user-guide.md#read-the-flow), forces on the
-[imported Manta wing](docs/user-guide.md#load-a-model) and the
+*[Pressure around a sphere](docs/user-guide.md#read-the-flow),
+[a flow slice behind the Manta wing](docs/user-guide.md#flow-slices) and the
 [force history of an angled box](docs/user-guide.md#force-history).
 Captured on `main`.*
 
