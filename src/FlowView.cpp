@@ -4,6 +4,7 @@
 #include "Flow.hpp"
 #include "GridStudy.hpp"
 #include "Scene.hpp"
+#include "Slice.hpp"
 #include "Validation.hpp"
 
 #include <QEvent>
@@ -101,6 +102,7 @@ FlowView::FlowView(QQuickItem* parent) : QQuickVTKItem(parent)
 {
     pool_.setMaxThreadCount(1);
     connect(this, &FlowView::displayChanged, this, [this] {
+        ++probeRequest_;
         dispatch_async([options = displayOptions()](vtkRenderWindow*, vtkUserData data) {
             Scene::SafeDownCast(data)->setDisplay(options);
         });
@@ -138,6 +140,7 @@ QQuickVTKItem::vtkUserData FlowView::initializeVTK(vtkRenderWindow* window)
 
 void FlowView::camera(int view)
 {
+    ++probeRequest_;
     cameraView_ = view;
     const auto aspect = width() / std::max(1.0, height());
     dispatch_async([view, aspect](vtkRenderWindow*, vtkUserData data) {
@@ -147,21 +150,47 @@ void FlowView::camera(int view)
 
 Display FlowView::displayOptions() const noexcept
 {
-    Display options{.lines = linesVisible_,
-                    .vorticity = lineColor_ == Vorticity,
-                    .grid = gridVisible_,
-                    .animated = animationEnabled_,
-                    .forces = forcesVisible_,
-                    .resultant = resultantVisible_};
-    if (lineColor_ == Pressure)
+    return {.lines = linesVisible_,
+            .color = static_cast<Display::Color>(lineColor_),
+            .grid = gridVisible_,
+            .animated = animationEnabled_,
+            .forces = forcesVisible_,
+            .resultant = resultantVisible_,
+            .slice = sliceVisible_,
+            .sliceOnly = sliceOnly_,
+            .plane = static_cast<flow::SlicePlane>(slicePlane_),
+            .offset = sliceOffset_};
+}
+
+void FlowView::probeSlice(double x, double y)
+{
+    const auto request = ++probeRequest_;
+    if (!sliceVisible_ || !snapshot_.field || !(x >= 0 && x <= 1 && y >= 0 && y <= 1))
     {
-        options.pressure = Display::PressureScale::Range;
+        emit sliceProbed({});
+        return;
     }
-    else if (lineColor_ == PressureCoefficient)
-    {
-        options.pressure = Display::PressureScale::Dynamic;
-    }
-    return options;
+    dispatch_async([this, request, x, y](vtkRenderWindow*, vtkUserData data) {
+        const auto sample = Scene::SafeDownCast(data)->probe(x, y);
+        QMetaObject::invokeMethod(
+            this,
+            [this, request, sample] {
+                if (request != probeRequest_)
+                {
+                    return;
+                }
+                QVariantMap values;
+                if (sample && snapshot_.dynamicPressure > 0)
+                {
+                    values = {{"speed", sample->speed},
+                              {"pressure", sample->pressure},
+                              {"cp", sample->pressure / snapshot_.dynamicPressure},
+                              {"vorticity", sample->vorticity}};
+                }
+                emit sliceProbed(values);
+            },
+            Qt::QueuedConnection);
+    });
 }
 
 void FlowView::advanceFlow(double seconds)
@@ -179,6 +208,7 @@ void FlowView::advanceFlow(double seconds)
 
 void FlowView::present(Snapshot snapshot)
 {
+    ++probeRequest_;
     snapshot_ = std::move(snapshot);
     dispatch_async([state = snapshot_, options = displayOptions()](vtkRenderWindow*, vtkUserData data) {
         Scene::SafeDownCast(data)->show(state, options);
@@ -224,7 +254,7 @@ void FlowView::cancel()
     }
     const bool hadAngles = clearRun();
     running_ = false;
-    present({snapshot_.surface, {}, false});
+    present({snapshot_.surface});
     emit statusChanged();
     if (hadAngles)
     {
@@ -1003,7 +1033,7 @@ void FlowView::calculate(const flow::Settings& settings, std::stop_token stop)
             return;
         }
         post(stop, [this, surface = d.surface, speed = settings.speed, warning = d.stlResolutionWarning] {
-            present({surface, {}, speed > 0});
+            present({surface, {}, speed});
             if (stlResolutionWarning_ != warning)
             {
                 stlResolutionWarning_ = warning;
@@ -1015,11 +1045,11 @@ void FlowView::calculate(const flow::Settings& settings, std::stop_token stop)
         };
         auto progress = [&](int percent, const std::vector<flow::Vec3>* preview) {
             auto lines = preview ? makeLines(*preview) : nullptr;
-            post(stop, [this, percent, lines, surface = d.surface] {
+            post(stop, [this, percent, lines, surface = d.surface, speed = settings.speed] {
                 progress_ = percent;
                 if (lines)
                 {
-                    present({surface, lines, true});
+                    present({surface, lines, speed});
                 }
                 emit statusChanged();
             });
@@ -1030,10 +1060,12 @@ void FlowView::calculate(const flow::Settings& settings, std::stop_token stop)
             return;
         }
         const auto [pMin, pMax] = r.pressureRange(d);
-        Snapshot state{d.surface,          makeLines(r.velocity, r.pressure),
-                       settings.speed > 0, std::max(std::abs(pMin), std::abs(pMax)),
-                       r.dynamicPressure,  {r.drag, r.sideForce, r.lift}};
-        QVariantMap values{{"force", r.drag},
+        Snapshot state{d.surface,         makeLines(r.velocity, r.pressure),
+                       settings.speed,    std::max(std::abs(pMin), std::abs(pMax)),
+                       r.dynamicPressure, {r.drag, r.sideForce, r.lift}};
+        QVariantMap values{{"speed", settings.speed},
+                           {"length", d.length},
+                           {"force", r.drag},
                            {"lift", r.lift},
                            {"sideForce", r.sideForce},
                            {"resultant", state.forceMagnitude()},
@@ -1104,6 +1136,7 @@ void FlowView::calculate(const flow::Settings& settings, std::stop_token stop)
         if (settings.speed > 0)
         {
             input.emplace(settings, d, r);
+            state.field = std::make_shared<const flow::SliceField>(d, r, settings.speed);
         }
         post(stop,
              [this, state, values, input = std::move(input), history = std::move(r.forceHistory)]() mutable {

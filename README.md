@@ -4,6 +4,11 @@ AeroLab is a desktop wind tunnel for exploring airflow around 3D models.
 Drop in an STL, change the wind direction and watch the wake shift.
 Compare drag, lift and side force, or export the full force history as CSV.
 
+In a [build from source](#building-and-testing), select **Flow slice** at the
+bottom right of the viewport after a run. Move the plane through the wake
+and hover to read speed, pressure, Cₚ and vorticity. Select **Slice only**
+for an unobstructed view. See [flow slices](docs/user-guide.md#flow-slices).
+
 [Windows x64 portable](https://github.com/Joker-7-7/AeroLab/releases/latest/download/AeroLab-windows-x64-portable.exe)
 · [Windows x64 ZIP](https://github.com/Joker-7-7/AeroLab/releases/latest/download/AeroLab-windows-x64.zip)
 · [macOS 15+ (Apple silicon)](https://github.com/Joker-7-7/AeroLab/releases/latest/download/AeroLab-macos-arm64.zip)

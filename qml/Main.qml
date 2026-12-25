@@ -42,6 +42,10 @@ ApplicationWindow {
     readonly property var resolutions: [10, 14, 20]
     readonly property bool ready: view.progress === 100 && !delay.running
     readonly property bool busy: view.running || delay.running
+    readonly property bool slicing: slices.checked && slices.enabled
+    readonly property bool isolated: slicing && isolate.checked
+    onSlicingChanged: if (slicing && view.lineColor === FlowView.Uniform) view.lineColor = FlowView.Speed
+    onIsolatedChanged: if (initialized) Qt.callLater(section.alignView)
     readonly property string fileName: decodeURIComponent(stl.toString().split("/").pop())
     readonly property string modelName: shape === FlowView.Stl ? fileName
                                           : shape === FlowView.Box ? qsTr("Rectangular box") : names[shape]
@@ -236,10 +240,10 @@ ApplicationWindow {
     component ColorButton: Action {
         required property int mode
         horizontalPadding: root.width < 1180 ? 5 : 12
-        checkable: true
+        checkable: !root.slicing
         checked: view.lineColor === mode
         highlight: checked
-        onClicked: view.lineColor = checked ? mode : FlowView.Uniform
+        onClicked: view.lineColor = checked || root.slicing ? mode : FlowView.Uniform
     }
     component Toggle: AbstractButton {
         id: check
@@ -787,12 +791,18 @@ ApplicationWindow {
                         anchors.leftMargin: root.width < 1060 ? 14 : 21
                         anchors.rightMargin: root.width < 1060 ? 14 : 20
                         spacing: width < 690 ? 5 : width < 810 ? 10 : 18
-                        Toggle { id: lines; text: qsTr("Streamlines"); objectName: "linesToggle" }
-                        Toggle { id: motion; text: qsTr("Animation"); objectName: "motionToggle"; enabled: lines.checked }
+                        Toggle { id: lines; text: qsTr("Streamlines"); objectName: "linesToggle"; enabled: !root.isolated }
+                        Toggle { id: motion; text: qsTr("Animation"); objectName: "motionToggle"; enabled: lines.checked && !root.isolated }
                         RowLayout {
                             spacing: 4
-                            enabled: lines.checked
+                            enabled: lines.checked || root.slicing
                             opacity: enabled ? 1 : 0.48
+                            ColorButton {
+                                id: speedColor
+                                objectName: "speedToggle"
+                                text: qsTr("Speed")
+                                mode: FlowView.Speed
+                            }
                             ColorButton {
                                 id: spin
                                 objectName: "spinToggle"
@@ -816,7 +826,6 @@ ApplicationWindow {
                                 ToolTip.text: Accessible.name
                             }
                         }
-                        Toggle { id: grid; text: qsTr("Grid"); objectName: "gridToggle" }
                         Item { Layout.fillWidth: true }
                         RowLayout {
                             spacing: 5
@@ -827,9 +836,10 @@ ApplicationWindow {
                                     required property int index
                                     text: modelData
                                     horizontalPadding: root.width < 1180 ? 7 : 13
-                                    highlight: root.cameraMode === index
+                                    highlight: !root.isolated && root.cameraMode === index
                                     objectName: "camera" + index
                                     onClicked: {
+                                        isolate.checked = false
                                         root.cameraMode = index
                                         view.camera(index)
                                     }
@@ -856,14 +866,30 @@ ApplicationWindow {
                         animationEnabled: motion.checked
                         forcesVisible: forces.checked
                         resultantVisible: resultant.checked
+                        sliceVisible: root.slicing
+                        sliceOnly: root.isolated
+                        slicePlane: section.plane
+                        sliceOffset: section.offset
+                        onSliceProbed: function(values) { probe.values = values }
+                        onDisplayChanged: if (root.initialized) probe.values = ({})
                         FrameAnimation {
                             running: view.hasLines && view.linesVisible && view.animationEnabled && view.visible
+                                     && !root.isolated
                                      && root.visible && root.visibility !== Window.Minimized
                                      && !historyPlot.visible && !gridDialog.visible && !validationDialog.visible
                                      && !angleDialog.visible
                                      && !comparisonDialog.visible
                             onTriggered: view.advanceFlow(frameTime)
                         }
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        enabled: root.slicing
+                        hoverEnabled: true
+                        acceptedButtons: Qt.NoButton
+                        cursorShape: Qt.CrossCursor
+                        onPositionChanged: function(mouse) { view.probeSlice(mouse.x / width, mouse.y / height) }
+                        onExited: view.probeSlice(-1, -1)
                     }
                     Rectangle {
                         width: parent.width * view.progress / 100
@@ -873,12 +899,14 @@ ApplicationWindow {
                     }
                     Rectangle {
                         anchors.fill: description
+                        visible: description.visible
                         anchors.margins: -9
                         color: "#cc121f2e"
                         radius: 7
                     }
                     Column {
                         id: description
+                        visible: !root.isolated
                         anchors.left: parent.left
                         anchors.top: parent.top
                         anchors.margins: 23
@@ -988,12 +1016,14 @@ ApplicationWindow {
                     }
                     Rectangle {
                         anchors.fill: forceLegend
+                        visible: forceLegend.visible
                         anchors.margins: -9
                         color: "#e6121f2e"
                         radius: 7
                     }
                     ColumnLayout {
                         id: forceLegend
+                        visible: !root.isolated
                         anchors.top: parent.top
                         anchors.right: parent.right
                         anchors.margins: 23
@@ -1074,8 +1104,8 @@ ApplicationWindow {
                     Column {
                         id: legend
                         readonly property bool pressureScale: pressure.checked || cp.checked
-                        visible: lines.checked && view.hasLines
-                                 && (spin.checked || (pressure.checked && root.numbers.pressureLimit > 0)
+                        visible: (root.slicing || (lines.checked && view.hasLines))
+                                 && (spin.checked || speedColor.checked || (pressure.checked && root.numbers.pressureLimit > 0)
                                      || (cp.checked && root.numbers.cpMin !== undefined))
                         anchors.bottom: parent.bottom
                         anchors.left: parent.left
@@ -1083,7 +1113,7 @@ ApplicationWindow {
                         spacing: 7
                         Label {
                             objectName: "legendTitle"
-                            text: cp.checked ? qsTr("Pressure coefficient  Cₚ")
+                            text: speedColor.checked ? qsTr("Speed, m/s") : cp.checked ? qsTr("Pressure coefficient  Cₚ")
                                   : pressure.checked ? qsTr("Static pressure  p − p∞, Pa") : qsTr("Vorticity  |ω| L / U")
                             color: "#c3d2e4"
                             font.pixelSize: 12
@@ -1092,7 +1122,16 @@ ApplicationWindow {
                             width: 198
                             height: 5
                             radius: 3
-                            gradient: legend.pressureScale ? pressureGradient : spinGradient
+                            gradient: speedColor.checked ? speedGradient : legend.pressureScale ? pressureGradient : spinGradient
+                            Gradient {
+                                id: speedGradient
+                                orientation: Gradient.Horizontal
+                                GradientStop { position: 0; color: "#1a2463" }
+                                GradientStop { position: 1/3; color: "#1f73e8" }
+                                GradientStop { position: 2/3; color: "#1fccb5" }
+                                GradientStop { position: 5/6; color: "#fcd659" }
+                                GradientStop { position: 1; color: "#ff5936" }
+                            }
                             Gradient {
                                 id: pressureGradient
                                 orientation: Gradient.Horizontal
@@ -1111,34 +1150,86 @@ ApplicationWindow {
                                 GradientStop { position: 1; color: "#ff5936" }
                             }
                         }
-                        Row {
-                            spacing: 0
+                        Item {
+                            id: legendTicks
+                            width: 198
+                            height: 15
                             Repeater {
-                                model: cp.checked ? ["≤ −1", "0", "≥ 1"] : pressure.checked
+                                model: speedColor.checked ? [0, 0.5, 1, 1.5].map(factor =>
+                                           (factor * (root.numbers.speed || speed.value)).toLocaleString(root.locale, "g", 4)
+                                           + (factor === 1.5 ? "+" : ""))
+                                    : cp.checked ? ["≤ −1", "0", "≥ 1"] : pressure.checked
                                     ? [root.format(-root.numbers.pressureLimit, 2), "0", root.format(root.numbers.pressureLimit, 2)]
                                     : ["0", "1", "2", (3.5).toLocaleString(root.locale, "f", 1) + "+"]
                                 Label {
                                     required property string modelData
                                     required property int index
                                     text: modelData
-                                    width: legend.pressureScale ? 66 : index === 3 ? 30 : 57
-                                    horizontalAlignment: !legend.pressureScale || index === 0 ? Text.AlignLeft
-                                                         : index === 1 ? Text.AlignHCenter : Text.AlignRight
+                                    readonly property real fraction: legend.pressureScale ? index / 2
+                                        : speedColor.checked ? index / 3 : index === 3 ? 1 : index / 3.5
+                                    x: Math.max(0, Math.min(legendTicks.width - width, fraction * legendTicks.width - width / 2))
                                     color: "#a5b8d0"
                                     font.pixelSize: 11
                                 }
                             }
                         }
                     }
-                    Label {
+                    Rectangle {
+                        id: probe
+                        property var values: ({})
+                        objectName: "sliceProbe"
+                        visible: root.slicing
+                        anchors.right: view.right
+                        anchors.bottom: viewTools.top
+                        anchors.bottomMargin: 8
+                        anchors.rightMargin: 14
+                        width: probeReadout.implicitWidth + 20
+                        height: probeReadout.implicitHeight + 14
+                        color: "#ec0e1825"
+                        radius: 7
+                        Label {
+                            id: probeReadout
+                            anchors.centerIn: parent
+                            color: "#cde1f1"
+                            font.pixelSize: 12
+                            text: probe.values.speed === undefined ? qsTr("Move the pointer over the slice")
+                                : qsTr("%1 m/s   ·   %2 Pa   ·   Cₚ %3   ·   |ω| L/U %4")
+                                    .arg(root.format(probe.values.speed, 2)).arg(root.format(probe.values.pressure, 2))
+                                    .arg(root.format(probe.values.cp, 3)).arg(root.format(probe.values.vorticity, 2))
+                        }
+                    }
+                    Rectangle {
+                        anchors.fill: viewTools
+                        anchors.margins: -6
+                        color: "#d90e1825"
+                        radius: 7
+                    }
+                    RowLayout {
+                        id: viewTools
                         anchors.right: parent.right
                         anchors.bottom: parent.bottom
-                        anchors.margins: 23
-                        text: qsTr("Drag to rotate       Scroll to zoom")
-                        padding: 5
-                        background: Rectangle { color: "#bb0e1825"; radius: 6 }
-                        color: "#9cb1c8"
-                        font.pixelSize: 12
+                        anchors.margins: 20
+                        spacing: 14
+                        Label {
+                            visible: !root.slicing && view.width > 800
+                            text: qsTr("Drag to rotate       Scroll to zoom")
+                            color: "#9cb1c8"
+                            font.pixelSize: 12
+                        }
+                        Toggle { id: grid; text: qsTr("Grid"); objectName: "gridToggle"; enabled: !root.isolated }
+                        Action {
+                            id: slices
+                            objectName: "sliceToggle"
+                            text: qsTr("Flow slice")
+                            enabled: root.ready && root.numbers.steps > 0
+                            opacity: enabled ? 1 : 0.48
+                            checkable: true
+                            highlight: checked
+                            onClicked: if (!checked) isolate.checked = false
+                            ToolTip.visible: hovered
+                            ToolTip.delay: 500
+                            ToolTip.text: qsTr("Inspect the final flow field after a run at positive speed.")
+                        }
                     }
                     DropArea {
                         anchors.fill: parent
@@ -1147,6 +1238,110 @@ ApplicationWindow {
                                 root.openStl(drop.urls[0])
                                 drop.acceptProposedAction()
                             }
+                        }
+                    }
+                }
+                Rectangle {
+                    id: section
+                    property int plane: FlowView.XZ
+                    property real offset: 0
+                    readonly property bool transverse: plane === FlowView.YZ
+                    readonly property string normal: transverse ? "X" : plane === FlowView.XY ? "Z" : "Y"
+                    visible: root.slicing
+                    Layout.fillWidth: true
+                    implicitHeight: 52
+                    color: "#162435"
+                    function alignView() {
+                        view.camera(root.isolated ? 3 : root.cameraMode)
+                    }
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: 14
+                        anchors.rightMargin: 14
+                        spacing: 10
+                        RowLayout {
+                            spacing: 4
+                            Repeater {
+                                model: ["XY", "XZ", "YZ"]
+                                Action {
+                                    required property string modelData
+                                    required property int index
+                                    readonly property int plane: [FlowView.XY, FlowView.XZ, FlowView.YZ][index]
+                                    objectName: "slice" + modelData
+                                    text: modelData
+                                    horizontalPadding: 10
+                                    highlight: section.plane === plane
+                                    Accessible.checked: highlight
+                                    onClicked: {
+                                        section.offset = 0
+                                        section.plane = plane
+                                        if (root.isolated) Qt.callLater(section.alignView)
+                                    }
+                                    ToolTip.visible: hovered
+                                    ToolTip.delay: 500
+                                    ToolTip.text: qsTr("Flow axes rotate with the wind. X follows the inlet flow.")
+                                }
+                            }
+                        }
+                        Label {
+                            objectName: "sliceDistance"
+                            text: section.normal + " = " + section.offset.toLocaleString(root.locale, "f", 2) + " L"
+                            Layout.preferredWidth: 90
+                            color: "#cde1f1"
+                            font.pixelSize: 13
+                        }
+                        Slider {
+                            id: sliceSlider
+                            objectName: "sliceSlider"
+                            Accessible.name: qsTr("Slice position")
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 80
+                            from: section.transverse ? 1 - view.tunnelLength / 2 : -view.tunnelWidth / 2
+                            to: section.transverse ? 1 + view.tunnelLength / 2 : view.tunnelWidth / 2
+                            stepSize: 0.01
+                            value: section.offset
+                            onMoved: section.offset = Math.round(value * 100) / 100
+                            ToolTip.visible: hovered || pressed
+                            ToolTip.text: qsTr("%1 mm from the model center")
+                                .arg(root.format(section.offset * (root.numbers.length || 0) * 1000, 1))
+                            background: Rectangle {
+                                x: sliceSlider.leftPadding
+                                y: (sliceSlider.height - height) / 2
+                                width: sliceSlider.availableWidth
+                                height: 4
+                                radius: 2
+                                color: "#3d5268"
+                                Rectangle {
+                                    x: (parent.width - width) * (-sliceSlider.from / (sliceSlider.to - sliceSlider.from))
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: 2
+                                    height: 12
+                                    color: "#9bb6cb"
+                                }
+                            }
+                            handle: Rectangle {
+                                x: sliceSlider.leftPadding + sliceSlider.visualPosition * (sliceSlider.availableWidth - width)
+                                y: (sliceSlider.height - height) / 2
+                                width: 15
+                                height: 15
+                                radius: 8
+                                color: sliceSlider.pressed ? "white" : "#68e5d6"
+                            }
+                        }
+                        Action {
+                            objectName: "sliceCenter"
+                            text: qsTr("Center")
+                            onClicked: section.offset = 0
+                        }
+                        Action {
+                            id: isolate
+                            objectName: "sliceOnly"
+                            text: qsTr("Slice only")
+                            checkable: true
+                            highlight: checked
+                            ToolTip.visible: hovered
+                            ToolTip.delay: 500
+                            ToolTip.text: qsTr("Face the slice and hide the model, streamlines, grid and forces.")
                         }
                     }
                 }

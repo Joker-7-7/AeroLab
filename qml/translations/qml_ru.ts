@@ -711,6 +711,18 @@
         <translation>Коэффициент давления</translation>
     </message>
     <message>
+        <source>Speed, m/s</source>
+        <translation>Скорость, м/с</translation>
+    </message>
+    <message>
+        <source>Move the pointer over the slice</source>
+        <translation>Наведите курсор на сечение</translation>
+    </message>
+    <message>
+        <source>%1 m/s   ·   %2 Pa   ·   Cₚ %3   ·   |ω| L/U %4</source>
+        <translation>%1 м/с   ·   %2 Па   ·   Cₚ %3   ·   |ω| L/U %4</translation>
+    </message>
+    <message>
         <source>Grid</source>
         <translation>Сетка</translation>
     </message>
@@ -817,6 +829,38 @@
     <message>
         <source>Drag to rotate       Scroll to zoom</source>
         <translation>ЛКМ · вращение       Колесо · масштаб</translation>
+    </message>
+    <message>
+        <source>Flow slice</source>
+        <translation>Сечение потока</translation>
+    </message>
+    <message>
+        <source>Inspect the final flow field after a run at positive speed.</source>
+        <translation>Показать поле потока после расчёта при ненулевой скорости.</translation>
+    </message>
+    <message>
+        <source>Flow axes rotate with the wind. X follows the inlet flow.</source>
+        <translation>Оси поворачиваются вместе с потоком. Ось X направлена вдоль потока на входе.</translation>
+    </message>
+    <message>
+        <source>Slice position</source>
+        <translation>Положение сечения</translation>
+    </message>
+    <message>
+        <source>%1 mm from the model center</source>
+        <translation>Смещение от центра модели, мм — %1</translation>
+    </message>
+    <message>
+        <source>Center</source>
+        <translation>По центру</translation>
+    </message>
+    <message>
+        <source>Slice only</source>
+        <translation>Только сечение</translation>
+    </message>
+    <message>
+        <source>Face the slice and hide the model, streamlines, grid and forces.</source>
+        <translation>Повернуть камеру перпендикулярно плоскости и скрыть модель, линии тока, сетку и силы.</translation>
     </message>
     <message>
         <source>Drag force</source>

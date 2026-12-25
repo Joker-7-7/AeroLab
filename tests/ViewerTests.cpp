@@ -14,6 +14,7 @@
 #include <QMetaObject>
 #include <QObject>
 #include <QOpenGLContext>
+#include <QPoint>
 #include <QQmlApplicationEngine>
 #include <QQmlEngine>
 #include <QQmlError>
@@ -1113,6 +1114,107 @@ TEST(Viewer, Validation)
     EXPECT_FALSE(view->validating());
     EXPECT_EQ(completed(), 2);
     EXPECT_EQ(view->validationRows()[0].toMap(), first);
+    EXPECT_TRUE(warnings.empty()) << warnings.join("\n").toStdString();
+}
+
+TEST(Viewer, FlowSlice)
+{
+    QStringList warnings;
+    QQmlApplicationEngine engine;
+    collectWarnings(engine, warnings);
+    engine.load(QUrl(QStringLiteral("qrc:/qml/Main.qml")));
+    ASSERT_FALSE(engine.rootObjects().isEmpty()) << warnings.join("\n").toStdString();
+    auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().front());
+    ASSERT_NE(window, nullptr);
+    ASSERT_TRUE(waitForFrame(window));
+    auto* view = window->findChild<FlowView*>("flowView");
+    const auto item = [&](const char* name) { return findItem(window->contentItem(), name); };
+    auto* toggle = item("sliceToggle");
+    auto* slider = item("sliceSlider");
+    auto* probe = item("sliceProbe");
+    ASSERT_TRUE(view && toggle && slider && probe && item("sliceOnly") && item("sliceCenter"));
+    ASSERT_TRUE(item("sliceXY") && item("sliceYZ") && item("sliceXZ") && item("speedToggle"));
+    ASSERT_TRUE(item("azimuth") && item("elevation") && item("refinementToggle") && item("shape2"));
+    ASSERT_TRUE(QTest::qWaitFor([&] { return toggle->isEnabled(); }, 30000));
+    ASSERT_FALSE(slider->isVisible());
+    const auto result = view->result();
+    const auto history = view->forceSeries();
+    QSignalSpy changes(view, &FlowView::statusChanged);
+    click(window, toggle);
+    ASSERT_TRUE(waitForFrame(window));
+    EXPECT_TRUE(view->property("sliceVisible").toBool());
+    EXPECT_EQ(view->property("slicePlane").toInt(), FlowView::XZ);
+    ASSERT_TRUE(slider->isVisible());
+    click(window, item("speedToggle"));
+    EXPECT_EQ(view->property("lineColor").toInt(), FlowView::Speed);
+    saveScreenshot(window, "slice-3d");
+    click(window, item("linesToggle"));
+    click(window, item("sliceOnly"));
+    ASSERT_TRUE(waitForFrame(window));
+    EXPECT_TRUE(view->property("sliceOnly").toBool());
+    const auto speed = modelImage(window, view);
+    click(window, item("pressureToggle"));
+    EXPECT_EQ(view->property("lineColor").toInt(), FlowView::Pressure);
+    EXPECT_NE(modelImage(window, view), speed);
+    const auto cursor = view->mapToScene({0.3 * view->width(), 0.5 * view->height()});
+    QSignalSpy probes(view, &FlowView::sliceProbed);
+    QTest::mouseMove(window, cursor.toPoint());
+    const auto reading = [&] { return probe->property("values").toMap(); };
+    EXPECT_TRUE(QTest::qWaitFor([&] { return reading().contains("pressure"); }))
+        << probes.count() << " probe replies. " << warnings.join("\n").toStdString();
+    EXPECT_GT(reading().value("speed").toDouble(), 0);
+    EXPECT_NEAR(reading().value("cp").toDouble(), reading().value("pressure").toDouble() / 88.2, 1e-8);
+    saveScreenshot(window, "slice-pressure");
+    click(window, item("sliceXY"));
+    EXPECT_EQ(view->property("slicePlane").toInt(), FlowView::XY);
+    click(window, item("sliceYZ"));
+    EXPECT_EQ(view->property("slicePlane").toInt(), FlowView::YZ);
+    ASSERT_TRUE(waitForFrame(window));
+    EXPECT_EQ(slider->property("from").toDouble(), -3);
+    EXPECT_EQ(slider->property("to").toDouble(), 5);
+    // At X = 0 the middle of the YZ plane is inside the sphere.
+    probes.clear();
+    const auto middle = view->mapToScene(view->boundingRect().center()).toPoint();
+    QTest::mouseMove(window, middle);
+    ASSERT_TRUE(QTest::qWaitFor([&] { return !probes.isEmpty(); }));
+    EXPECT_TRUE(reading().isEmpty());
+    const auto center = modelImage(window, view);
+    click(window, slider);
+    EXPECT_NEAR(view->property("sliceOffset").toDouble(), 1, 0.05);
+    EXPECT_NE(modelImage(window, view), center);
+    // Return the pointer from the slider to the wake before requesting another reading.
+    QTest::mouseMove(window, middle + QPoint(1, 0));
+    ASSERT_TRUE(QTest::qWaitFor([&] { return reading().contains("speed"); }));
+    saveScreenshot(window, "slice-wake");
+    click(window, item("sliceCenter"));
+    EXPECT_EQ(view->property("sliceOffset").toDouble(), 0);
+    click(window, item("cpToggle"));
+    window->resize(1000, 680);
+    click(window, item("language_en"));
+    EXPECT_EQ(toggle->property("text").toString(), "Flow slice");
+    saveScreenshot(window, "slice-transverse");
+    EXPECT_EQ(view->result(), result);
+    EXPECT_EQ(view->forceSeries(), history);
+    EXPECT_TRUE(changes.isEmpty());
+
+    ASSERT_TRUE(item("azimuth")->setProperty("value", 25));
+    ASSERT_TRUE(item("elevation")->setProperty("value", 15));
+    ASSERT_TRUE(item("refinementToggle")->setProperty("checked", true));
+    click(window, item("shape2"));
+    EXPECT_FALSE(view->property("sliceVisible").toBool());
+    EXPECT_FALSE(toggle->isEnabled());
+    EXPECT_TRUE(reading().isEmpty());
+    ASSERT_TRUE(QTest::qWaitFor([&] { return toggle->isEnabled(); }, 45000));
+    EXPECT_TRUE(view->property("sliceVisible").toBool());
+    click(window, item("sliceXZ"));
+    click(window, item("spinToggle"));
+    saveScreenshot(window, "slice-refined");
+    click(window, toggle);
+    EXPECT_FALSE(view->property("sliceVisible").toBool());
+    EXPECT_FALSE(slider->isVisible());
+    view->simulate(FlowView::Sphere, {}, 500, 300, 200, 0, 0, 0, 10);
+    ASSERT_TRUE(QTest::qWaitFor([&] { return !view->running(); }));
+    EXPECT_FALSE(toggle->isEnabled());
     EXPECT_TRUE(warnings.empty()) << warnings.join("\n").toStdString();
 }
 

@@ -5,6 +5,7 @@
 #include "Flow.hpp"
 #include "GridStudy.hpp"
 #include "Scene.hpp"
+#include "Slice.hpp"
 #include "Validation.hpp"
 
 #include <QEvent>
@@ -18,6 +19,7 @@
 
 #include <QQuickVTKItem.h>
 
+#include <cstdint>
 #include <functional>
 #include <optional>
 #include <stop_token>
@@ -57,6 +59,10 @@ class FlowView : public QQuickVTKItem
     Q_PROPERTY(bool animationEnabled MEMBER animationEnabled_ NOTIFY displayChanged)
     Q_PROPERTY(bool forcesVisible MEMBER forcesVisible_ NOTIFY displayChanged)
     Q_PROPERTY(bool resultantVisible MEMBER resultantVisible_ NOTIFY displayChanged)
+    Q_PROPERTY(bool sliceVisible MEMBER sliceVisible_ NOTIFY displayChanged)
+    Q_PROPERTY(bool sliceOnly MEMBER sliceOnly_ NOTIFY displayChanged)
+    Q_PROPERTY(SlicePlane slicePlane MEMBER slicePlane_ NOTIFY displayChanged)
+    Q_PROPERTY(double sliceOffset MEMBER sliceOffset_ NOTIFY displayChanged)
 
   public:
     enum Shape
@@ -70,12 +76,21 @@ class FlowView : public QQuickVTKItem
 
     enum LineColor
     {
-        Uniform,
-        Vorticity,
-        Pressure,
-        PressureCoefficient
+        Uniform = static_cast<int>(Display::Color::Uniform),
+        Vorticity = static_cast<int>(Display::Color::Vorticity),
+        Pressure = static_cast<int>(Display::Color::Pressure),
+        PressureCoefficient = static_cast<int>(Display::Color::PressureCoefficient),
+        Speed = static_cast<int>(Display::Color::Speed)
     };
     Q_ENUM(LineColor)
+
+    enum SlicePlane : int
+    {
+        XY = static_cast<int>(flow::SlicePlane::XY),
+        XZ = static_cast<int>(flow::SlicePlane::XZ),
+        YZ = static_cast<int>(flow::SlicePlane::YZ)
+    };
+    Q_ENUM(SlicePlane)
 
     enum GridMode
     {
@@ -154,6 +169,8 @@ class FlowView : public QQuickVTKItem
     [[nodiscard]] Q_INVOKABLE bool saveValidation(const QUrl& file) const;
     Q_INVOKABLE void advanceFlow(double seconds);
     Q_INVOKABLE void camera(int view);
+    // Normalized viewport coordinates. Only the latest request for the current slice is delivered.
+    Q_INVOKABLE void probeSlice(double x, double y);
 
   signals:
     void statusChanged();
@@ -161,6 +178,7 @@ class FlowView : public QQuickVTKItem
     void baselineChanged();
     void validationRowsChanged();
     void displayChanged();
+    void sliceProbed(const QVariantMap& values);
 
   protected:
     bool event(QEvent* event) override;
@@ -188,6 +206,11 @@ class FlowView : public QQuickVTKItem
     bool animationEnabled_ = true;
     bool forcesVisible_ = true;
     bool resultantVisible_ = false;
+    bool sliceVisible_ = false;
+    bool sliceOnly_ = false;
+    SlicePlane slicePlane_ = XZ;
+    double sliceOffset_ = 0;
+    std::uint64_t probeRequest_ = 0;
     double flowPhase_ = 0;
     double playbackRate_ = 0;
     bool running_ = false;

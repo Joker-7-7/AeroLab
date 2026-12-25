@@ -10,10 +10,12 @@
 #include <vtkCommand.h>
 #include <vtkDataObject.h>
 #include <vtkFloatArray.h>
+#include <vtkImageData.h>
 #include <vtkLight.h>
 #include <vtkMapper.h>
 #include <vtkNew.h>
 #include <vtkObjectFactory.h>
+#include <vtkPlaneSource.h>
 #include <vtkPointData.h>
 #include <vtkPoints.h>
 #include <vtkPolyData.h>
@@ -22,6 +24,7 @@
 #include <vtkRenderWindow.h>
 #include <vtkRenderer.h>
 #include <vtkShaderProperty.h>
+#include <vtkTexture.h>
 #include <vtkTubeFilter.h>
 #include <vtkType.h>
 #include <vtkUniforms.h>
@@ -138,6 +141,8 @@ void makeLines(vtkActor* actor, const flow::Lines& curves)
     vtkNew<vtkCellArray> cells;
     vtkNew<vtkFloatArray> spin;
     spin->SetName("Vorticity");
+    vtkNew<vtkFloatArray> speed;
+    speed->SetName("Speed");
     vtkNew<vtkFloatArray> pressure;
     pressure->SetName("Pressure");
     vtkNew<vtkFloatArray> phase;
@@ -152,6 +157,7 @@ void makeLines(vtkActor* actor, const flow::Lines& curves)
         {
             cells->InsertCellPoint(append(points, sample.point));
             spin->InsertNextValue(static_cast<float>(sample.vorticity));
+            speed->InsertNextValue(static_cast<float>(sample.speed));
             pressure->InsertNextValue(static_cast<float>(sample.pressure));
             phase->InsertNextValue(static_cast<float>(sample.travelTime / period + offset));
         }
@@ -161,6 +167,7 @@ void makeLines(vtkActor* actor, const flow::Lines& curves)
     data->SetPoints(points);
     data->SetLines(cells);
     data->GetPointData()->AddArray(spin);
+    data->GetPointData()->AddArray(speed);
     data->GetPointData()->AddArray(pressure);
     data->GetPointData()->AddArray(phase);
 
@@ -269,6 +276,18 @@ void Scene::initialize(vtkRenderWindow* window)
     configureFlowShader(lines_);
     renderer_->AddActor(grid_);
     renderer_->AddActor(body_);
+    renderer_->AddActor(slice_);
+    vtkNew<vtkPolyDataMapper> sliceMapper;
+    sliceMapper->SetInputConnection(sliceSource_->GetOutputPort());
+    slice_->SetMapper(sliceMapper);
+    vtkNew<vtkTexture> texture;
+    texture->SetInputData(sliceImage_);
+    texture->SetColorModeToDirectScalars();
+    texture->InterpolateOn();
+    texture->RepeatOff();
+    slice_->SetTexture(texture);
+    slice_->PickableOff();
+    slice_->GetProperty()->LightingOff();
     renderer_->AddActor(lines_);
     renderer_->AddActor(arrows_);
 
@@ -320,38 +339,124 @@ void Scene::show(const Snapshot& s, Display options)
         makeForceArrow(side_, frame.lateral * s.force.y, total, {0.20, 0.51, 1});
         makeForceArrow(resultant_, frame.toWorld(s.force), total, {1, 0.83, 0.26}, 1.25);
     }
+    if (snapshot_.field != s.field)
+    {
+        plane_.reset();
+        sliceImage_->Initialize();
+    }
     snapshot_ = s;
     setDisplay(options);
 }
 
+void Scene::updateSlice(Display options, vtkColorTransferFunction* colors)
+{
+    const bool visible = options.slice && snapshot_.field && snapshot_.surface;
+    slice_->SetVisibility(visible);
+    if (!visible)
+    {
+        return;
+    }
+    slice_->GetProperty()->SetOpacity(options.sliceOnly ? 1.0 : 0.84);
+    if (plane_ && display_.slice && display_.plane == options.plane && display_.offset == options.offset &&
+        display_.color == options.color)
+    {
+        return;
+    }
+    plane_ = snapshot_.field->plane(options.plane, options.offset);
+    if (!plane_)
+    {
+        slice_->VisibilityOff();
+        return;
+    }
+    const auto& plane = *plane_;
+    const auto& frame = snapshot_.surface->frame;
+    const auto origin = frame.toWorld(plane.origin);
+    const auto right = frame.toWorld(plane.point(1, 0));
+    const auto top = frame.toWorld(plane.point(0, 1));
+    sliceSource_->SetOrigin(origin.x, origin.y, origin.z);
+    sliceSource_->SetPoint1(right.x, right.y, right.z);
+    sliceSource_->SetPoint2(top.x, top.y, top.z);
+
+    // Four texels per base cell align the mask with both coarse and fine cell faces.
+    const int density = 4 * snapshot_.field->resolution();
+    const int width = static_cast<int>(density * std::sqrt(plane.horizontal.dot(plane.horizontal)));
+    const int height = static_cast<int>(density * std::sqrt(plane.vertical.dot(plane.vertical)));
+    const auto* dimensions = sliceImage_->GetDimensions();
+    if (dimensions[0] != width || dimensions[1] != height)
+    {
+        sliceImage_->SetDimensions(width, height, 1);
+        sliceImage_->AllocateScalars(VTK_UNSIGNED_CHAR, 4);
+    }
+    auto* pixel = static_cast<unsigned char*>(sliceImage_->GetScalarPointer());
+    const bool pressure = options.usesPressure();
+    for (int j = 0; j < height; ++j)
+    {
+        for (int i = 0; i < width; ++i, pixel += 4)
+        {
+            const auto value = snapshot_.field->sample(plane.point((i + 0.5) / width, (j + 0.5) / height));
+            if (!value)
+            {
+                std::fill_n(pixel, 4, 0);
+                continue;
+            }
+            const double scalar = pressure                                 ? value->pressure
+                                  : options.color == Display::Color::Speed ? value->speed
+                                                                           : value->vorticity;
+            const auto* rgb = colors->MapValue(scalar);
+            std::copy_n(rgb, 3, pixel);
+            pixel[3] = 255;
+        }
+    }
+    sliceImage_->Modified();
+}
+
 void Scene::setDisplay(Display options)
 {
-    body_->SetVisibility(snapshot_.surface != nullptr);
-    lines_->SetVisibility(options.lines && snapshot_.hasLines());
+    const bool isolate = options.slice && options.sliceOnly && snapshot_.field;
+    body_->SetVisibility(!isolate && snapshot_.surface != nullptr);
+    lines_->SetVisibility(!isolate && options.lines && snapshot_.hasLines());
     lines_->GetShaderProperty()->GetFragmentCustomUniforms()->SetUniformi("flowAnimated", options.animated);
+    using Color = Display::Color;
+    const bool pressure = options.usesPressure();
+    // Cp is linear in gauge pressure. Mapping +/-q to the endpoints gives a fixed Cp scale of +/-1.
+    const double limit =
+        options.color == Color::PressureCoefficient ? snapshot_.dynamicPressure : snapshot_.pressureLimit;
+    if (pressure && limit > 0 && pressureColors_->GetRange()[1] != limit)
+    {
+        pressureColors_->RemoveAllPoints();
+        pressureColors_->AddRGBPoint(-limit, 0.20, 0.36, 1.00);
+        pressureColors_->AddRGBPoint(-0.3 * limit, 0.19, 0.68, 1.00);
+        pressureColors_->AddRGBPoint(0, 0.61, 0.70, 0.79);
+        pressureColors_->AddRGBPoint(0.3 * limit, 1.00, 0.67, 0.26);
+        pressureColors_->AddRGBPoint(limit, 1.00, 0.28, 0.20);
+    }
+    const double speed = snapshot_.speed;
+    if (options.color == Color::Speed && speed > 0 && speedColors_->GetRange()[1] != 1.5 * speed)
+    {
+        speedColors_->RemoveAllPoints();
+        speedColors_->AddRGBPoint(0, 0.10, 0.14, 0.39);
+        speedColors_->AddRGBPoint(0.5 * speed, 0.12, 0.45, 0.91);
+        speedColors_->AddRGBPoint(speed, 0.12, 0.80, 0.71);
+        speedColors_->AddRGBPoint(1.25 * speed, 0.99, 0.84, 0.35);
+        speedColors_->AddRGBPoint(1.5 * speed, 1.00, 0.35, 0.21);
+    }
+    auto* colors = pressure                        ? pressureColors_.GetPointer()
+                   : options.color == Color::Speed ? speedColors_.GetPointer()
+                                                   : vorticityColors_.GetPointer();
     if (auto* mapper = lines_->GetMapper())
     {
-        const bool pressure = options.pressure != Display::PressureScale::Off;
-        // Cp is linear in gauge pressure. Mapping +/-q to the endpoints gives a fixed Cp scale of +/-1.
-        const bool cp = options.pressure == Display::PressureScale::Dynamic;
-        const double limit = cp ? snapshot_.dynamicPressure : snapshot_.pressureLimit;
-        if (pressure && limit > 0 && pressureColors_->GetRange()[1] != limit)
-        {
-            pressureColors_->RemoveAllPoints();
-            pressureColors_->AddRGBPoint(-limit, 0.20, 0.36, 1.00);
-            pressureColors_->AddRGBPoint(-0.3 * limit, 0.19, 0.68, 1.00);
-            pressureColors_->AddRGBPoint(0, 0.61, 0.70, 0.79);
-            pressureColors_->AddRGBPoint(0.3 * limit, 1.00, 0.67, 0.26);
-            pressureColors_->AddRGBPoint(limit, 1.00, 0.28, 0.20);
-        }
-        mapper->SetScalarVisibility(pressure ? limit > 0 : options.vorticity);
-        mapper->SelectColorArray(pressure ? "Pressure" : "Vorticity");
-        mapper->SetLookupTable(pressure ? pressureColors_ : vorticityColors_);
+        mapper->SetScalarVisibility(pressure ? limit > 0 : options.color != Color::Uniform);
+        mapper->SelectColorArray(pressure                        ? "Pressure"
+                                 : options.color == Color::Speed ? "Speed"
+                                                                 : "Vorticity");
+        mapper->SetLookupTable(colors);
     }
-    arrows_->SetVisibility(options.lines && snapshot_.flowing);
-    grid_->SetVisibility(options.grid);
+    updateSlice(options, colors);
+    display_ = options;
+    arrows_->SetVisibility(!isolate && options.lines && speed > 0);
+    grid_->SetVisibility(!isolate && options.grid);
     const double total = snapshot_.forceMagnitude();
-    forceRenderer_->SetDraw(snapshot_.surface && total > 0 && std::isfinite(total) &&
+    forceRenderer_->SetDraw(!isolate && snapshot_.surface && total > 0 && std::isfinite(total) &&
                             (options.forces || options.resultant));
     // Let the resultant replace a coincident component to avoid coplanar arrow caps.
     const auto visible = [options, total](double component) {
@@ -370,10 +475,62 @@ void Scene::setFlowPhase(double phase)
                                                                           static_cast<float>(phase));
 }
 
+std::optional<flow::SliceSample> Scene::probe(double x, double y) const
+{
+    if (!plane_ || !slice_->GetVisibility() || !snapshot_.field || !snapshot_.surface)
+    {
+        return std::nullopt;
+    }
+    // The viewer uses parallel projection. Invert the projected edges to pick the slice
+    // independently of the model, force arrows and streamlines in front of it.
+    const auto project = [&](flow::Vec3 p) {
+        auto point = snapshot_.surface->frame.toWorld(p);
+        renderer_->SetWorldPoint(point.x, point.y, point.z, 1);
+        renderer_->WorldToDisplay();
+        const auto* screen = renderer_->GetDisplayPoint();
+        return flow::Vec3{screen[0], screen[1], 0};
+    };
+    const auto origin = project(plane_->origin);
+    const auto right = project(plane_->point(1, 0)) - origin;
+    const auto up = project(plane_->point(0, 1)) - origin;
+    const auto* size = renderer_->GetSize();
+    const auto cursor = flow::Vec3{x * size[0], (1 - y) * size[1], 0} - origin;
+    const double det = right.x * up.y - right.y * up.x;
+    if (std::abs(det) < 1e-6)
+    {
+        return std::nullopt;
+    }
+    const double u = (cursor.x * up.y - cursor.y * up.x) / det;
+    const double v = (right.x * cursor.y - right.y * cursor.x) / det;
+    if (!(u >= 0 && u <= 1 && v >= 0 && v <= 1))
+    {
+        return std::nullopt;
+    }
+    return snapshot_.field->sample(plane_->point(u, v));
+}
+
 void Scene::camera(int view, double aspect)
 {
     auto* c = renderer_->GetActiveCamera();
     c->ParallelProjectionOn();
+    if (view == 3 && plane_ && snapshot_.surface)
+    {
+        const auto& frame = snapshot_.surface->frame;
+        const auto center = frame.toWorld(plane_->point(0.5, 0.5));
+        const auto normal = display_.plane == flow::SlicePlane::XY   ? frame.up
+                            : display_.plane == flow::SlicePlane::YZ ? frame.axial
+                                                                     : frame.lateral * -1;
+        const auto eye = center + normal * 10;
+        const auto up = frame.toWorld(plane_->vertical);
+        c->SetFocalPoint(center.x, center.y, center.z);
+        c->SetPosition(eye.x, eye.y, eye.z);
+        c->SetViewUp(up.x, up.y, up.z);
+        const auto& h = plane_->horizontal;
+        c->SetParallelScale(0.53 *
+                            std::max(std::sqrt(up.dot(up)), std::sqrt(h.dot(h)) / std::max(0.6, aspect)));
+        renderer_->ResetCameraClippingRange();
+        return;
+    }
     c->SetFocalPoint(0.15, 0, 0);
     if (view == 1)
     {

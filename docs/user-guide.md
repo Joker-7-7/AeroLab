@@ -36,6 +36,8 @@ The force axes rotate with the flow.
 Drag to rotate, scroll to zoom, or reset the camera with **3D**, **Side**
 or **Top**. Changing the view, colors or animation reuses the current result.
 
+- **Speed** colors the local velocity magnitude from zero to 1.5 times the
+  inlet speed. Faster flow uses the last color.
 - **Vorticity** highlights local rotation, including shear layers.
   Moving highlights follow the air. Turn off **Animation** for a still view.
 - **Pressure** shows static pressure relative to the inlet. Blue indicates
@@ -43,7 +45,7 @@ or **Top**. Changing the view, colors or animation reuses the current result.
 - **Cₚ** uses a fixed scale from −1 to +1. More extreme values use the end
   colors. The readout still shows the full range over the final fluid field.
 
-Click the selected color mode again for a single color.
+With **Flow slice** off, click the selected color mode again for a single color.
 
 ![Pressure builds in front of the sphere and falls in its wake](../examples/SpherePressure.png)
 
@@ -64,6 +66,31 @@ reported projected area stay the same. Clear the field to restore the default.
 
 At zero speed, forces and relative pressure are zero. Coefficients and L/D
 are undefined. There are no force samples to plot or export.
+
+## Flow slices
+
+After a positive-speed run, select **Flow slice** at the bottom right of
+the viewport. Choose **XZ** for a side section, **XY** for a top section
+or **YZ** for a cross section. These axes rotate with the wind. X follows
+the inlet flow, Y points along side force and Z along lift.
+
+Move the slider along the remaining axis. Zero passes through the model
+center. L is the largest model dimension. The slider tooltip gives the
+offset in millimeters. **Center** returns to zero. For example, on the
+default sphere choose **YZ**, set X to 1 L and select **Speed** to see
+the wake one diameter downstream of the center.
+
+**Slice only** faces the camera toward the plane and hides the surrounding
+scene. You can still rotate and zoom. Choose a camera preset to see the
+plane in 3D again. The slice shares the streamlines' color scale and can
+stay visible when the lines are off. Hover to read all four quantities
+on the plane, even through foreground geometry. Solid voxels are cut out
+and have no reading. Their outline depends on the wall grid.
+
+The slice shows the final field, while force arrows show averages.
+Moving the slice does not run the solver or change the history. The
+plane disappears during a replacement run and returns with the next
+positive-speed result if still selected.
 
 ## Force history
 

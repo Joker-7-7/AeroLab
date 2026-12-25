@@ -130,6 +130,21 @@ node counts can have different solid masks.
   For a valid domain, `pressureRange` rejects a field of the wrong size with
   `std::invalid_argument("FieldSizeMismatch")`.
 
+### Flow slices
+
+[Slices](user-guide.md#flow-slices) use the final values of speed |u| in
+m/s, gauge pressure in Pa and the same dimensionless curl magnitude
+|∇×u|L/U as the streamlines. The display stores these nodal scalars in
+single precision. It interpolates speed magnitudes directly, so opposing
+velocities do not cancel. Cₚ uses the main run's dynamic pressure.
+
+Sampling uses the fine grid throughout its block, clamping the stencil to
+interior centers at its faces. Outside the block the base field includes
+the solver's restricted values for interpolation across the interface.
+A solid nearest voxel masks the sample. Trilinear weights are normalized
+over fluid nodes only. Stagnation points remain visible. A probe samples
+the field directly and is independent of texture resolution and color limits.
+
 ## Forces and pressure
 
 The [momentum exchange](https://cui.unige.ch/~chopard/CA/aDupuisPhD.pdf#page=95)

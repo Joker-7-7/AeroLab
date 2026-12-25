@@ -18,9 +18,18 @@ double norm(Vec3 v)
 {
     return std::sqrt(v.dot(v));
 }
+} // namespace
 
 std::vector<double> curlMagnitude(const Grid& d, std::span<const Vec3> u, double speed)
 {
+    if (u.size() != d.solid.size())
+    {
+        throw std::invalid_argument("FieldSizeMismatch");
+    }
+    if (!(speed > 0 && speed <= 70))
+    {
+        throw std::invalid_argument("InvalidSpeed");
+    }
     std::vector<double> curl(u.size());
     const int stride = d.nx * d.ny;
     for (int z = 1; z < d.nz - 1; ++z)
@@ -44,6 +53,8 @@ std::vector<double> curlMagnitude(const Grid& d, std::span<const Vec3> u, double
     return curl;
 }
 
+namespace
+{
 struct Field
 {
     const Grid& d;
@@ -137,7 +148,7 @@ std::vector<Sample> integrate(const Field& base, const std::optional<Field>& fin
         {
             break;
         }
-        line.push_back({frame.toWorld(p), spin, travelTime, localPressure});
+        line.push_back({frame.toWorld(p), spin, travelTime, localPressure, magnitude});
         const double step = 0.32 / start.d.resolution;
         const auto& mid = select(p + tangent * (step / 2), node);
         if (!mid.sample(node, midpoint, spin, magnitude))

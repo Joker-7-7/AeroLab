@@ -6,6 +6,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 #include <stop_token>
 #include <string>
 #include <utility>
@@ -129,6 +130,7 @@ struct Sample
     double vorticity;      // |curl(u)| * L / U
     double travelTime = 0; // from the seed, in units of L / U
     double pressure = 0;   // static pressure relative to the free stream, Pa
+    double speed = 0;      // local velocity magnitude in m/s
 };
 
 using Lines = std::vector<std::vector<Sample>>;
@@ -235,6 +237,8 @@ enum class StopRule
 // Zero extra windows keeps the fixed duration. Allow 1 to 18 more windows to seek steady flow.
 Result solve(const Domain& domain, double speed, std::stop_token stop = {}, Progress report = {},
              int maxExtraWindows = 0, StopRule rule = StopRule::WhenSteady);
+// |curl(u)| L/U for a validated grid level and its velocity subspan in m/s. Requires positive U.
+std::vector<double> curlMagnitude(const Grid& grid, std::span<const Vec3> velocity, double speed);
 Lines trace(const Domain& domain, const std::vector<Vec3>& velocity, double speed,
             const std::vector<double>& pressure = {});
 } // namespace flow

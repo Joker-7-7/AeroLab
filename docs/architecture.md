@@ -18,6 +18,7 @@ experiment and the core tests build without Qt. Geometry still requires VTK.
 | [Stability.cpp](../tests/Stability.cpp) | Export [wave and tunnel diagnostics](validation.md#long-runs-at-high-reynolds-number) using the [same controls as FlowTests](../tests/StabilityFixture.hpp) |
 | [Refinement.cpp](../src/Refinement.cpp) | Transfer populations between the base and fine grids |
 | [Streamlines.cpp](../src/Streamlines.cpp) | Sample fields and trace streamlines |
+| [Slice.cpp](../src/Slice.cpp) | Store final display scalars and sample planes in the flow frame |
 | [FlowView.cpp](../src/FlowView.cpp) | Adapt QML inputs, schedule and cancel work, publish results and export CSV files |
 | [GridReport.qml](../qml/GridReport.qml) | Plot coefficients, display force changes and surface warnings for a completed comparison |
 | [AngleReport.qml](../qml/AngleReport.qml) | Plot the angle sweep and drag polar, select points and show diagnostics |
@@ -54,7 +55,7 @@ constant properties backed by `flow::airDensity` and `flow::TunnelSize`.
    jobs and waits for the active worker to stop using the view.
 4. The GUI publishes properties and sends snapshots to the scene graph
    through `dispatch_async`. [Snapshot](../src/Scene.hpp) shares immutable
-   surfaces and lines. The scene owns its VTK actors and renderers.
+   surfaces, lines and the final slice field. The scene owns its VTK actors and renderers.
 
 The GUI thread owns the completed force history. Opening the plot calls
 `FlowView::forceSeries` to copy the same samples used for CSV into columns.
@@ -125,6 +126,14 @@ simulation and force history.
 The core determines which nodes contribute to the pressure range. The view
 chooses the symmetric display limit. The scene applies the color map.
 See the [field layout](numerical-model.md#field-layout) for the selection rules.
+
+Only the completed positive-speed main run builds a [slice field](../src/Slice.hpp)
+on the worker. It owns the grid masks and three floats per node. Previews,
+study rows and pinned comparisons do not retain slices. The scene updates
+a plane texture when the field, plane, offset or color changes. To probe a
+point, the scene inverts the parallel projection of the two plane edges.
+The GUI checks the request number before displaying the reply. A newer
+probe, display change, camera preset or snapshot invalidates pending replies.
 
 ## Test boundaries
 

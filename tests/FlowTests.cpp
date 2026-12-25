@@ -4,6 +4,7 @@
 #include "GridStudy.hpp"
 #include "Lattice.hpp"
 #include "Refinement.hpp"
+#include "Slice.hpp"
 #include "StabilityFixture.hpp"
 #include "StlFixture.hpp"
 #include "Validation.hpp"
@@ -2119,6 +2120,100 @@ TEST(Refinement, PressureRangeUsesOnlyActiveFluidNodes)
 
     result.pressure.resize(offset);
     EXPECT_THROW(static_cast<void>(result.pressureRange(d)), std::invalid_argument);
+}
+
+TEST(Visualization, SlicePlanesUseFlowAxesAndInterpolateScalarFields)
+{
+    const auto d = prepare({.azimuth = 90, .elevation = 20});
+    Result r;
+    r.velocity.resize(d.nodeCount());
+    r.pressure.resize(d.nodeCount());
+    for (int z = 0; z < d.nz; ++z)
+    {
+        for (int y = 0; y < d.ny; ++y)
+        {
+            for (int x = 0; x < d.nx; ++x)
+            {
+                const auto p = d.position({double(x), double(y), double(z)});
+                const auto i = d.index(x, y, z);
+                r.velocity[i] = {5 + 2 * p.y, 0, 0};
+                r.pressure[i] = p.x + 2 * p.y + 3 * p.z;
+            }
+        }
+    }
+    const SliceField field(d, r, 4);
+    // The points below all map to (1, 0.25, -0.5) L, independently of the world frame.
+    const auto xy = field.plane(SlicePlane::XY, -0.5);
+    const auto xz = field.plane(SlicePlane::XZ, 0.25);
+    const auto yz = field.plane(SlicePlane::YZ, 1);
+    ASSERT_TRUE(xy && xz && yz);
+    for (const auto p : {xy->point(0.5, 0.5625), xz->point(0.5, 0.375), yz->point(0.5625, 0.375)})
+    {
+        const auto value = field.sample(p);
+        ASSERT_TRUE(value);
+        EXPECT_NEAR(value->speed, 5.5, 1e-6);
+        EXPECT_NEAR(value->pressure, 0, 1e-6);
+        EXPECT_NEAR(value->vorticity, 0.5, 1e-6);
+    }
+    EXPECT_TRUE(field.plane(SlicePlane::YZ, -3));
+    EXPECT_TRUE(field.plane(SlicePlane::YZ, 5));
+    EXPECT_TRUE(field.sample({-3, -2, -2}));
+    EXPECT_TRUE(field.sample({5, 2, 2}));
+    EXPECT_FALSE(field.plane(SlicePlane::XY, 2.01));
+    EXPECT_FALSE(field.plane(SlicePlane::XZ, std::numeric_limits<double>::quiet_NaN()));
+    EXPECT_FALSE(field.sample({5.01, 0, 0}));
+    EXPECT_FALSE(field.sample({0, std::numeric_limits<double>::infinity(), 0}));
+    EXPECT_FALSE(field.sample({}));
+    EXPECT_THROW(SliceField(d, r, 0), std::invalid_argument);
+    r.pressure.pop_back();
+    EXPECT_THROW(SliceField(d, r, 4), std::invalid_argument);
+    r.pressure.push_back(0);
+    r.velocity.clear();
+    EXPECT_THROW(SliceField(d, r, 4), std::invalid_argument);
+}
+
+TEST(Visualization, SliceMasksWallsAndUsesFineInteriorIncludingStagnation)
+{
+    for (bool refine : {false, true})
+    {
+        auto d = prepare({.refine = refine});
+        Result r;
+        r.velocity.assign(d.nodeCount(), {3, 4, 0});
+        r.pressure.assign(d.nodeCount(), -3);
+        if (d.fine)
+        {
+            const auto& f = *d.fine;
+            for (int z = 1; z < f.nz - 1; ++z)
+            {
+                for (int y = 1; y < f.ny - 1; ++y)
+                {
+                    for (int x = 1; x < f.nx - 1; ++x)
+                    {
+                        const auto i = d.solid.size() + f.index(x, y, z);
+                        r.pressure[i] = 7;
+                        r.velocity[i] = {};
+                    }
+                }
+            }
+        }
+        const SliceField field(d, r, 1);
+        r = {};
+        const auto inlet = field.sample({-3, 0, 0});
+        ASSERT_TRUE(inlet);
+        EXPECT_NEAR(inlet->speed, 5, 1e-6);
+        EXPECT_NEAR(inlet->pressure, -3, 1e-6);
+        EXPECT_FALSE(field.sample({0.49, 0, 0}));
+        const auto wall = field.sample({0.51, 0, 0});
+        ASSERT_TRUE(wall);
+        EXPECT_NEAR(wall->pressure, refine ? 7 : -3, 1e-6);
+        EXPECT_NEAR(wall->speed, refine ? 0 : 5, 1e-6);
+        if (d.fine)
+        {
+            const auto edge = field.sample(d.fine->position({0.6, 1, 1}));
+            ASSERT_TRUE(edge);
+            EXPECT_DOUBLE_EQ(edge->pressure, 7);
+        }
+    }
 }
 
 TEST(Visualization, PressureInterpolationExcludesSolidNodes)

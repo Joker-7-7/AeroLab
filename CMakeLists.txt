@@ -27,7 +27,7 @@ add_library(FlowCore
     src/AngleStudy.hpp src/AngleStudy.cpp src/Comparison.hpp src/Comparison.cpp
     src/Flow.hpp src/GridStudy.hpp src/GridStudy.cpp src/Lattice.hpp src/Geometry.cpp src/Solver.cpp
     src/Refinement.cpp src/Refinement.hpp
-    src/Streamlines.cpp src/Validation.hpp src/Validation.cpp)
+    src/Streamlines.cpp src/Slice.hpp src/Slice.cpp src/Validation.hpp src/Validation.cpp)
 target_include_directories(FlowCore PUBLIC src)
 target_link_libraries(FlowCore PRIVATE VTK::CommonCore VTK::CommonDataModel
     VTK::FiltersCore VTK::FiltersSources VTK::IOGeometry VTK::ImagingStencil)
@@ -121,7 +121,7 @@ if(BUILD_TESTING)
         qt_add_resources(ViewerTests "viewer_test_ui" PREFIX "/" FILES ${qml_files})
         vtk_module_autoinit(TARGETS ViewerTests MODULES ${VTK_LIBRARIES})
         foreach(test IN ITEMS Viewer.OpenGL Viewer.Window Viewer.Language Viewer.GridStudy Viewer.AngleStudy
-                Viewer.Comparison Viewer.Validation Scene.ForceVectors)
+                Viewer.Comparison Viewer.Validation Viewer.FlowSlice Scene.ForceVectors)
             add_test(NAME ${test} COMMAND ViewerTests --gtest_filter=${test})
             set_tests_properties(${test} PROPERTIES LABELS "gui" TIMEOUT 90)
         endforeach()
