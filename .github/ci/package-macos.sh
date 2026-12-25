@@ -40,6 +40,7 @@ trap cleanup EXIT
 ditto -x -k "$archive" "$test_dir"
 app="$test_dir/AeroLab.app"
 test -r "$app/Contents/Resources/examples/Nozzle.stl"
+test -r "$app/Contents/Resources/examples/Manta.stl"
 test "$(lipo -archs "$app/Contents/MacOS/AeroLab")" = arm64
 codesign --verify --deep --strict "$app"
 if ! compgen -G "$app/Contents/Frameworks/libvtkCommonCore*.dylib" >/dev/null; then

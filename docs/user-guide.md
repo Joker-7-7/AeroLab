@@ -12,10 +12,12 @@ in millimeters. For an STL, set **Largest dimension** and AeroLab scales the
 other two axes proportionally. Vertices on shared edges must coincide.
 Repair self-intersections before importing.
 
+The Windows ZIP includes both sample models in `examples`. On macOS, open
+**Show Package Contents** on `AeroLab.app` and look in `Contents/Resources/examples`.
+If you use the portable EXE, download the STL files from the links below.
+
 Try [Nozzle.stl](../examples/Nozzle.stl) at **1000 mm** and **12 m/s**.
-Leave both angles at zero to align the flow with the channel. The Windows ZIP
-includes the nozzle in `examples`. On macOS, open **Show Package Contents**
-on `AeroLab.app` and look in `Contents/Resources/examples`.
+Leave both angles at zero to align the flow with the channel.
 
 To see the [forces on the Manta wing](../examples/MantaForces.png), load
 [Manta.stl](../examples/Manta.stl) with the same size, speed and angles.
@@ -79,6 +81,11 @@ center. L is the largest model dimension. The slider tooltip gives the
 offset in millimeters. **Center** returns to zero. For example, on the
 default sphere choose **YZ**, set X to 1 L and select **Speed** to see
 the wake one diameter downstream of the center.
+
+To reproduce the [Manta wing screenshot](../examples/MantaSlice.png), use
+the [Manta run settings](#load-a-model). Turn off **Streamlines**, **Forces**
+and **Grid**. Select **Speed** and **XY**, then set Z to −0.14 L (−140 mm).
+The two blue bands show slower air behind the wing.
 
 **Slice only** faces the camera toward the plane and hides the surrounding
 scene. You can still rotate and zoom. Choose a camera preset to see the
@@ -146,10 +153,6 @@ Fine has 25 mm spacing near the wall.
   base spacing unchanged.
 
 ## Time convergence
-
-For automatic runs, grid comparison, angle sweeps and validation, use a
-[development build](https://github.com/Joker-7-7/AeroLab/actions/workflows/ci.yml)
-or [build from source](../README.md#building-and-testing).
 
 One time window is roughly the time air takes to travel one model length
 at inlet speed. **Fixed** runs for six windows. **Auto ×2** allows up to

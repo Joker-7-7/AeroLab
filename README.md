@@ -4,10 +4,10 @@ AeroLab is a desktop wind tunnel for exploring airflow around 3D models.
 Drop in an STL, change the wind direction and watch the wake shift.
 Compare drag, lift and side force, or export the full force history as CSV.
 
-In a [build from source](#building-and-testing), select **Flow slice** at the
-bottom right of the viewport after a run. Move the plane through the wake
-and hover to read speed, pressure, Cₚ and vorticity. Select **Slice only**
-for an unobstructed view. See [flow slices](docs/user-guide.md#flow-slices).
+After a run, select **Flow slice** at the bottom right of the viewport.
+Move the plane through the wake and hover to read speed, pressure, Cₚ and
+vorticity. Select **Slice only** for an unobstructed view. Try it on the
+[Manta wing](docs/user-guide.md#flow-slices) included in both ZIP packages.
 
 [Windows x64 portable](https://github.com/Joker-7-7/AeroLab/releases/latest/download/AeroLab-windows-x64-portable.exe)
 · [Windows x64 ZIP](https://github.com/Joker-7-7/AeroLab/releases/latest/download/AeroLab-windows-x64.zip)
@@ -34,9 +34,8 @@ between **English** and **Русский** in the top bar.
 3. Switch from **Fast** to **Medium**, then **Fine**. Wait for each run
    to finish. Keep both angles at zero and **Local refinement ×2** off.
 
-With the current source, the sphere gave **11.17 N** of drag on Fast,
-**9.69 N** on Medium and **8.97 N** on Fine in the
-[reference runs](docs/validation.md#grid-sensitivity).
+In the [reference runs](docs/validation.md#grid-sensitivity), the sphere gave
+**11.17 N** of drag on Fast, **9.69 N** on Medium and **8.97 N** on Fine.
 Changing only the grid reduced the estimate by 20%. When comparing two shapes,
 check whether the difference holds on a finer grid.
 
@@ -61,19 +60,16 @@ drag coefficients by **14–19%**. Accuracy for other shapes and higher
 Reynolds numbers remains unverified. See the [validation results](docs/validation.md)
 and [numerical model](docs/numerical-model.md).
 
-The current desktop build includes the updated collision and outlet
-treatment. In [long runs on Fast](docs/validation.md#long-runs-at-high-reynolds-number)
+In [long runs on Fast](docs/validation.md#long-runs-at-high-reynolds-number)
 at Re = 400,000, the empty tunnel stayed steady on both grid modes.
 With **Auto ×4**, the default sphere and box passed the steady checks on
 uniform Fast. With local refinement, both reached the step limit while
 the velocity field was still changing.
 
-To automate the comparison, use **Compare grids** in a
-[development build](https://github.com/Joker-7-7/AeroLab/actions/workflows/ci.yml).
-This feature, **Validation**, [automatic run lengths](docs/user-guide.md#time-convergence),
-[angle sweeps](docs/user-guide.md#angle-sweep) and [A/B comparison](docs/user-guide.md#comparing-models)
-are available in the source
-tree after [v0.3.0](https://github.com/Joker-7-7/AeroLab/releases/tag/v0.3.0).
+Select [**Compare grids**](docs/user-guide.md#comparing-grids) to run all
+three resolutions. Check [time convergence](docs/user-guide.md#time-convergence)
+before comparing forces. To reproduce the sphere tests, open
+[**Validation**](docs/user-guide.md#validating-sphere-drag).
 
 To compare wind directions, select **Box**, wait for **Ready** and open
 **Angle sweep** beside **Airflow**. Try elevation from 0° to 15° in 5° steps.
@@ -82,8 +78,9 @@ point before interpreting the drag polar.
 
 To compare two models, select **Save as A** beside **Geometry** after the
 first run. Change the model, keep the flow and solver settings and select
-**Compare A/B** when the second run finishes. To overlay two polars, run
-an angle sweep for A before saving it and repeat the sweep for B.
+[**Compare A/B**](docs/user-guide.md#comparing-models) when the second run
+finishes. To overlay two polars, run an [angle sweep](docs/user-guide.md#angle-sweep)
+for A before saving it and repeat the sweep for B.
 
 ## Building and testing
 

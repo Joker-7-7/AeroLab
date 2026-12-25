@@ -2,8 +2,11 @@ cmake_minimum_required(VERSION 3.24)
 if(POLICY CMP0207)
     cmake_policy(SET CMP0207 NEW)
 endif()
-project(AeroLab VERSION 0.3.0 LANGUAGES CXX)
-configure_file(examples/Nozzle.stl examples/Nozzle.stl COPYONLY)
+project(AeroLab VERSION 0.4.0 LANGUAGES CXX)
+set(example_models examples/Nozzle.stl examples/Manta.stl)
+foreach(model IN LISTS example_models)
+    configure_file("${model}" "${model}" COPYONLY)
+endforeach()
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -80,7 +83,7 @@ if(BUILD_GUI)
                 --qmldir \"${CMAKE_CURRENT_SOURCE_DIR}/qml\" --no-translations --no-compiler-runtime --verbose 0
                 \"\${CMAKE_INSTALL_PREFIX}/$<TARGET_FILE_NAME:AeroLab>\"
                 COMMAND_ERROR_IS_FATAL ANY)")
-        install(FILES examples/Nozzle.stl DESTINATION examples)
+        install(FILES ${example_models} DESTINATION examples)
     elseif(APPLE)
         # macdeployqt resolves @rpath dependencies from the installed executable.
         # CMake omits in-tree prefixes like the CI build of VTK from automatic install paths.
@@ -90,7 +93,7 @@ if(BUILD_GUI)
             MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION}
             INSTALL_RPATH "@executable_path/../Frameworks;$<TARGET_FILE_DIR:VTK::CommonCore>")
         install(TARGETS AeroLab BUNDLE DESTINATION .)
-        install(FILES examples/Nozzle.stl DESTINATION AeroLab.app/Contents/Resources/examples)
+        install(FILES ${example_models} DESTINATION AeroLab.app/Contents/Resources/examples)
         install(CODE "
             execute_process(COMMAND \"$<TARGET_FILE:Qt6::macdeployqt>\"
                 \"\${CMAKE_INSTALL_PREFIX}/AeroLab.app\" \"-qmldir=${CMAKE_CURRENT_SOURCE_DIR}/qml\"

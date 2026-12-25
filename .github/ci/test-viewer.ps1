@@ -3,7 +3,7 @@ $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 
 $package = "$PWD\AeroLab"
-foreach ($file in 'AeroLab.exe', 'examples/Nozzle.stl', 'platforms/qwindows.dll',
+foreach ($file in 'AeroLab.exe', 'examples/Nozzle.stl', 'examples/Manta.stl', 'platforms/qwindows.dll',
                   'msvcp140.dll', 'vcruntime140.dll', 'vcomp140.dll') {
     if (-not (Test-Path -LiteralPath "$package/$file" -PathType Leaf)) {
         throw "Missing runtime file: $file"

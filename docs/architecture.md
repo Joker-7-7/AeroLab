@@ -150,8 +150,10 @@ Windows x64 and macOS arm64 packages from the same sources. See the workflow
 for toolchain versions and the [VTK configuration](../.github/ci/vtk.cmake)
 for enabled modules. Successful builds keep artifacts for seven days.
 
-- The [Windows ZIP](../.github/ci/package.ps1) includes the runtime DLLs,
-  plugins and sample nozzle. The [portable launcher](../.github/ci/portable.nsi)
+Both ZIP packages include the Nozzle and Manta STL models.
+
+- The [Windows ZIP](../.github/ci/package.ps1) includes the runtime DLLs
+  and plugins. The [portable launcher](../.github/ci/portable.nsi)
   extracts the same files into a temporary directory for each run and
   removes them on normal exit.
 - The [macOS script](../.github/ci/package-macos.sh) bundles Qt and VTK,
